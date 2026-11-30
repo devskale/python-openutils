@@ -37,6 +37,12 @@ providers:
 # ── Model catalog ──────────────────────────────────────────────────────
 # Keyed provider@model. context_window = fair standard (upstream spec), NOT
 # measured maximum — represents the safe operating range.
+# surface = API-Oberfläche des Modells (seit 2026-11-30, Vorfall: Decision-
+# Modell per Chat-Sonde geprüft → 404, obwohl es lief): 'chat' = Default
+# (Feld weglassen), 'systemone' = Decision-Endpoint /v1/systemone (keine
+# Chat-Oberfläche!), 'audio-tts'/'audio-asr' = Audio-Familie. Canaries/
+# Smokes MÜSSEN nach surface testen — llm-health (healthz) und
+# box-models-form.test (formal) lesen dieses Feld.
 models:
   tu@qwen-3.6-35b-vllm:
     context_window: 131072
@@ -63,6 +69,9 @@ models:
     max_output_tokens: 32768
     supports_thinking: true
     description: "Qwen 3.6 35B A3B auf DGX lokal (vLLM NVFP4, amd:18020) via uniinfer-Proxy hab — PRODUCTION-DEFAULT seit 2026-10-22 (Messreihe: ttfb ~40x schneller als Aqueduct; bekannt: ein Synthese-Prompt lief 5x leer → Aqueduct-Backup). Tool-Call VERIFIZIERT 2026-10-30 (DGX qwen3_xml-Parser, voller uniinfer-Pfad, auch enable_thinking:false) — ABER: im PA-React-Agent-Kontext ruft das Modell die Tools nicht freiwillig (E_BERUFL_001: 33s-Läufe ohne Tool-Runde vs. tu-3.8 mit recht_lesen+GISA) — Verhaltensfrage, kein Infra-Defekt."
+  hab@LiquidAI/d1-2B:
+    surface: systemone
+    description: "LiquidAI d1-2B auf DGX1 (Container d1-2b, localhost:8020, custom app.py) — System-One-Entscheidungen: decide() mit Wahrscheinlichkeiten je Label (Garbling-Adjudikation pdf2md Tier 3, gemessen ~0.2 s/Decision). KEINE Chat-Oberfläche: /v1/chat/completions 404t BY DESIGN (Vorfall 2026-11-30: Chat-Sonde meldete das Modell fälschlich tot). Karte fehlte bis 2026-11-30 — Pin lief ins Karten-Leere."
   tu@qwen-3.6-30b:
     context_window: 131072
     supports_thinking: true
