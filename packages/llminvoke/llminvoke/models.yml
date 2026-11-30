@@ -156,6 +156,13 @@ packages:
         max_tokens: 8192  # ganzseitige VLM-Neuschreibungen (polish) — 4k clippt dichte Scan-Seiten
       decision:                    # System-One-Decision (llminvoke.decide)
         model: hab@LiquidAI/d1-2B  # Garbling-Adjudikation (preflight Tier 3)
+  robotni_arq:
+    tasks:
+      # System-One-Decision (llminvoke.decide) — Fehlerklasse unvertrauter Job-
+      # Meldungen, letzte Stufe nach Protokoll-Event/Matcher/Exit-Code-Regel
+      # (robotni_arq/failure_policy.yaml, Issue stdout-fehlerzeilen-in-klassifikation)
+      error_classification:
+        model: hab@LiquidAI/d1-2B
   md2blank:
     # (2026-10-09) war DOPPELT in dieser Datei — YAML last-wins hatte die
     # tasks fnamer/blank still verworfen; zusammengeführt (einziger Block jetzt).
