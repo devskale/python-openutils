@@ -30,7 +30,8 @@ import llminvoke as li
 from llminvoke.config import DecisionPolicy
 
 _HERE = Path(__file__).resolve().parent
-_CASES = json.loads((_HERE / "fixtures" / "decision_pace.json").read_text(encoding="utf-8"))["cases"]
+_FIX = json.loads((_HERE / "fixtures" / "decision_pace.json").read_text(encoding="utf-8"))
+_CASES = _FIX["cases"]
 _GOLD = json.loads((_HERE / "gold" / "decision_pace.json").read_text(encoding="utf-8"))
 _START = 1_000_000.0      # monotonic wie eine Uptime: last=0.0 liegt in der Vergangenheit
 _WALL = 1_800_000_000.0   # Startwert der simulierten Wanduhr (die Box-Datei rechnet mit time.time())
@@ -169,6 +170,22 @@ def test_decision_takt_zeitplan(case: dict, monkeypatch, tmp_path) -> None:
     _gleich(got["calls"], gold["calls"], "Zeitplan")
     gaps = [b - a for a, b in zip(got["calls"], got["calls"][1:])]
     assert all(g >= gold.get("min_gap", 0.0) - _TOL for g in gaps), f"Abstände unter dem Minimum: {gaps}"
+
+
+@pytest.mark.parametrize("case", _FIX["pfad"], ids=[c["id"] for c in _FIX["pfad"]])
+def test_box_datei_nur_mit_vorgabe_unter_pytest(case: dict, monkeypatch) -> None:
+    """Kein Test darf ohne ausdrückliche Vorgabe den echten Takt der Maschine schreiben."""
+    monkeypatch.delenv("LLMINVOKE_DECISION_PACE_FILE", raising=False)
+    for name, value in case["env"].items():
+        monkeypatch.setenv(name, value)
+    if case["pytest"]:
+        monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_decision_pace.py::pfad")
+    else:
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+
+    assert li._pace_file_path() == _GOLD["pfad"][case["id"]]
+    if _GOLD["pfad"][case["id"]] is None:
+        assert li._box_read_write(dict) is None, "ohne Box-Datei darf nichts geschrieben werden"
 
 
 def test_pace_box_global_across_processes(monkeypatch, tmp_path):

@@ -593,10 +593,21 @@ def _decision_policy() -> DecisionPolicy:
     return resolve_decision_policy()
 
 
-def _pace_file_path() -> str:
+def _pace_file_path() -> str | None:
     """Box-globaler Takt-Speicher — Subprozesse (pdf2md-Job je Prozess)
-    teilen EINEN Takt je Maschine (Vorfall: 251/min trotz Prozess-Takt)."""
-    return os.environ.get("LLMINVOKE_DECISION_PACE_FILE", "/tmp/llminvoke-decision-pace.json")
+    teilen EINEN Takt je Maschine (Vorfall: 251/min trotz Prozess-Takt).
+
+    Unter pytest gibt es ohne eigenes LLMINVOKE_DECISION_PACE_FILE KEINE Box-Datei
+    (None): kein Test darf den echten Takt der Maschine schreiben. Vorfall
+    30.11.2026: Ein simulierter Zeitwert (Jahr 2027) landete in /tmp — jede
+    Decide der Box wäre 45 Tage lang gewartet.
+    """
+    explicit = os.environ.get("LLMINVOKE_DECISION_PACE_FILE")
+    if explicit:
+        return explicit
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    return "/tmp/llminvoke-decision-pace.json"
 
 
 def _box_read_write(update) -> tuple[dict, dict] | None:
@@ -609,7 +620,10 @@ def _box_read_write(update) -> tuple[dict, dict] | None:
         import fcntl
         import json as _json
 
-        with open(_pace_file_path(), "a+", encoding="utf-8") as fh:
+        path = _pace_file_path()
+        if path is None:
+            return None
+        with open(path, "a+", encoding="utf-8") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             try:
                 fh.seek(0)

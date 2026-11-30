@@ -1,5 +1,5 @@
 {
-  "_doc": "Erwartungen je Fall (fixtures/decision_pace.json) in Sekunden ab Start der simulierten Uhr. cooldowns = gesetzte Dauer je 429-Schritt, calls = Rückkehr-Zeitpunkte je call/threads-Schritt, min_gap = jeder Abstand der calls ist mindestens so groß.",
+  "_doc": "Erwartungen je Fall (fixtures/decision_pace.json) in Sekunden ab Start der simulierten Uhr. cooldowns = gesetzte Dauer je 429-Schritt, calls = Rückkehr-Zeitpunkte je call/threads-Schritt, min_gap = jeder Abstand der calls ist mindestens so groß. pfad = Box-Datei, die _pace_file_path() liefert (null = keine).",
   "threads-4-nur-prozess": {
     "cooldowns": [],
     "calls": [0.0, 0.25, 0.5, 0.75],
@@ -53,5 +53,10 @@
   "eigene-leiter": {
     "cooldowns": [2.0, 4.0, 2.0],
     "calls": [2.0, 6.0, 28.0]
+  },
+  "pfad": {
+    "pytest-ohne-vorgabe": null,
+    "pytest-mit-vorgabe": "/absichtlich/pace.json",
+    "ausserhalb-pytest": "/tmp/llminvoke-decision-pace.json"
   }
 }

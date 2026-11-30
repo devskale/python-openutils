@@ -11,6 +11,8 @@
     "jitter = Drehbuch für random.uniform(), je _paced()-Aufruf ein Wert. Konstant halten: die Ziehung passiert",
     "vor dem Lock, eine andere Zuordnung zur Reservierungs-Reihenfolge gäbe es nicht.",
     "pace_file false = Box-Datei nicht schreibbar (Fail-open-Pfad: nur der Prozess-Takt wirkt).",
+    "pfad = welche Box-Datei _pace_file_path() liefert: env = gesetzte Umgebungsvariablen, pytest = läuft unter pytest.",
+    "Kein Test darf ohne ausdrückliche Vorgabe den echten Takt der Maschine schreiben (Vorfall 30.11.2026).",
     "Erwartungen je Fall: tests/gold/decision_pace.json. Run: uv run --with pytest python -m pytest tests/test_decision_pace.py"
   ],
   "cases": [
@@ -95,5 +97,10 @@
       "jitter": [0, 0, 0],
       "pace_file": false
     }
+  ],
+  "pfad": [
+    {"id": "pytest-ohne-vorgabe", "env": {}, "pytest": true},
+    {"id": "pytest-mit-vorgabe", "env": {"LLMINVOKE_DECISION_PACE_FILE": "/absichtlich/pace.json"}, "pytest": true},
+    {"id": "ausserhalb-pytest", "env": {}, "pytest": false}
   ]
 }
