@@ -1,17 +1,23 @@
 {
   "_doc": [
     "decide() bei 429 (tests/test_decide_429.py): Der Backoff des Aufrufs (RetryPolicy, models.yml default.retry)",
-    "und der gemeinsame Cooldown (DecisionPolicy) spielen zusammen — ein Aufruf wartet das Maximum, nie die Summe.",
+    "und der gemeinsame Cooldown (DecisionPolicy) spielen zusammen — ein Aufruf wartet das Maximum, nie die Summe,",
+    "und insgesamt höchstens sein Warte-Budget (policy.max_wait, Default 30 s): reicht es nicht, scheitert er sofort",
+    "als rate_limited, statt zu blockieren. Ein abgelehnter Aufruf belegt keinen Slot.",
     "post = Reihenfolge der Transport-Antworten: ok | 429 | 429 ra=S (mit Retry-After von S Sekunden) | empty.",
     "Ist die Liste kürzer als die Versuche, wiederholt sich der letzte Eintrag. max_attempts = Versuche des Aufrufs.",
+    "policy = DecisionPolicy für den Fall (was fehlt, ist der Klassen-Default; Jitter ist immer 0).",
     "Erwartungen: tests/gold/decide_429.json. Run: uv run --with pytest python -m pytest tests/test_decide_429.py"
   ],
   "cases": [
+    {"id": "ohne-429", "post": ["ok"]},
     {"id": "429-dann-ok", "post": ["429", "ok"]},
     {"id": "429-mit-retry-after-7", "post": ["429 ra=7", "ok"]},
     {"id": "429-mit-retry-after-500", "post": ["429 ra=500", "ok"]},
     {"id": "dreimal-429", "post": ["429", "429", "429"]},
     {"id": "zwei-attempts", "post": ["429", "ok"], "max_attempts": 2},
-    {"id": "leere-answers", "post": ["empty"]}
+    {"id": "leere-answers", "post": ["empty"]},
+    {"id": "budget-5-erschöpft", "post": ["429", "429"], "policy": {"max_wait": 5, "cooldowns": [4, 12]}},
+    {"id": "budget-120-reicht-fuer-cooldown", "post": ["429 ra=60", "ok"], "policy": {"max_wait": 120}}
   ]
 }

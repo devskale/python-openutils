@@ -3,6 +3,7 @@
     "Decision-Takt als logischer Zeitplan unter simulierter Uhr (tests/test_decision_pace.py).",
     "Schritte je Fall (steps), in Reihenfolge auf EINER Uhr:",
     "  call                 — ein Aufruf von _paced(); der Rückkehr-Zeitpunkt wird notiert",
+    "    call budget=S        — dito mit Warte-Budget S: Warten darüber wird verweigert (abgelehnt) und belegt keinen Slot",
     "  threads N            — N parallele Aufrufe; die Reihenfolge der Reservierungen bleibt dem Scheduler überlassen",
     "  429                  — _pace_note_rate_limit(); die gesetzte Cooldown-Dauer wird notiert",
     "  429 retry_after=S    — dito, der Server verlangt S Sekunden",
@@ -11,6 +12,7 @@
     "jitter = Drehbuch für random.uniform(), je _paced()-Aufruf ein Wert. Konstant halten: die Ziehung passiert",
     "vor dem Lock, eine andere Zuordnung zur Reservierungs-Reihenfolge gäbe es nicht.",
     "pace_file false = Box-Datei nicht schreibbar (Fail-open-Pfad: nur der Prozess-Takt wirkt).",
+    "abgelehnt = Aufrufe, deren Wartezeit das Budget überschritt (wartet = verlangte Sekunden, budget = gegebenes Budget).",
     "pfad = welche Box-Datei _pace_file_path() liefert: env = gesetzte Umgebungsvariablen, pytest = läuft unter pytest.",
     "Kein Test darf ohne ausdrückliche Vorgabe den echten Takt der Maschine schreiben (Vorfall 30.11.2026).",
     "Erwartungen je Fall: tests/gold/decision_pace.json. Run: uv run --with pytest python -m pytest tests/test_decision_pace.py"
@@ -94,6 +96,28 @@
       "id": "eigene-leiter",
       "steps": ["429", "call", "429", "call", "wait 20", "429", "call"],
       "policy": {"min_interval": 0.25, "cooldowns": [2, 4, 8], "cooldown_reset_after": 10},
+      "jitter": [0, 0, 0],
+      "pace_file": false
+    },
+    {
+      "id": "budget-reicht-nicht",
+      "steps": ["429", "429", "429", "429", "call budget=20", "wait 50", "call budget=20"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0, 0],
+      "pace_file": false
+    },
+    {
+      "id": "budget-reicht-genau",
+      "steps": ["429", "call budget=4"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0],
+      "pace_file": false
+    },
+    {
+      "id": "budget-kleiner-als-takt",
+      "steps": ["call", "call budget=0.1", "call"],
+      "note": "der abgelehnte Aufruf darf keinen Slot belegen — der nächste kommt unverschoben",
+      "policy": {"min_interval": 0.25},
       "jitter": [0, 0, 0],
       "pace_file": false
     }

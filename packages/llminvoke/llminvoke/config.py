@@ -123,6 +123,7 @@ class DecisionPolicy:
     jitter: float = 0.05                # s — zufälliger Zusatzabstand
     cooldowns: tuple[float, ...] = (4.0, 8.0, 16.0, 32.0, 60.0)  # s — je weitere 429 in Folge; letzter Wert = Deckel
     cooldown_reset_after: float = 60.0  # s — keine 429 so lange nach Cooldown-Ende → Leiter wieder vorn
+    max_wait: float = 30.0              # s — Warte-Budget EINES Aufrufs (Takt, Cooldown, Backoff); dann rate_limited
 
 
 @dataclass
@@ -293,12 +294,13 @@ def _parse_decision(raw: Any) -> DecisionPolicy:
             jitter=float(raw.get("jitter", DecisionPolicy.jitter)),
             cooldowns=cooldowns,
             cooldown_reset_after=float(raw.get("cooldown_reset_after", DecisionPolicy.cooldown_reset_after)),
+            max_wait=float(raw.get("max_wait", DecisionPolicy.max_wait)),
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"models.yml: default.decision unlesbar: {exc}") from exc
     if not cooldowns or any(c <= 0 for c in cooldowns):
         raise ValueError("models.yml: default.decision.cooldowns — nicht leer, jede Stufe > 0")
-    if policy.min_interval < 0 or policy.jitter < 0 or policy.cooldown_reset_after < 0:
+    if min(policy.min_interval, policy.jitter, policy.cooldown_reset_after, policy.max_wait) < 0:
         raise ValueError("models.yml: default.decision — keine negativen Werte")
     return policy
 

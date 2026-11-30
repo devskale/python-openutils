@@ -139,12 +139,16 @@ Backoff   waits only the ONE call that got the 429 (RetryPolicy)   4s→8s, cap 
 Cooldown  shared pause for every caller on the box after a 429; each
           further 429 in a row takes the next step (last = cap)    4s→8s→16s→32s→60s
           60 s quiet after a cooldown → the ladder starts over
+Budget    one call waits at most this long in total (takt, cooldown and
+          backoff together) — beyond that it fails as rate_limited  30 s
 ```
 
 A call waits the **maximum** of its backoff and the remaining cooldown, never
-the sum. A `Retry-After` header raises the cooldown (capped at the ladder's last
-step). Process and box slot are reserved in one atomic step — no thread can
-overtake another between the two levels.
+the sum — and never more than its wait budget (`max_wait`): beyond it the call
+fails fast as `rate_limited` instead of blocking, taking no slot. A
+`Retry-After` header raises the cooldown (capped at the ladder's last step).
+Process and box slot are reserved in one atomic step — no thread can overtake
+another between the two levels.
 
 ## Alarms
 

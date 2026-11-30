@@ -462,6 +462,22 @@ class LLMChainExhausted(RuntimeError):
     """
 
 
+class DecisionWaitTooLong(RuntimeError):
+    """Der Decision-Takt verlangt mehr Wartezeit, als dieser Aufruf Budget hat.
+
+    Nicht weiter warten, sondern scheitern. Die Meldung trägt ``rate_limited``,
+    damit Klassifikation und Alarm sie richtig einordnen; ``wait`` sind die
+    Sekunden, die der Takt verlangt hätte.
+    """
+
+    def __init__(self, wait: float, budget: float) -> None:
+        super().__init__(
+            f"rate_limited: Decision-Takt verlangt {wait:.1f} s — mehr als das Warte-Budget "
+            f"von {budget:.1f} s dieses Aufrufs"
+        )
+        self.wait = wait
+
+
 def call_llm(
     prompt: str | None = None,
     *,
@@ -658,22 +674,33 @@ def _cooldown(now: float, state: dict, policy: DecisionPolicy) -> tuple[int, flo
     return strikes, policy.cooldowns[min(strikes, len(policy.cooldowns) - 1)]
 
 
-def _paced(channel: str = "systemone") -> None:
+def _too_long(wait: float, deadline: float | None, policy: DecisionPolicy) -> None:
+    """Warten, das das Warte-Budget des Aufrufs (``deadline``, monotonic) überschreitet, verweigern."""
+    if deadline is not None and wait > 0 and time.monotonic() + wait > deadline + 1e-9:
+        raise DecisionWaitTooLong(wait, policy.max_wait)
+
+
+def _paced(channel: str = "systemone", deadline: float | None = None) -> None:
     """Blockiere, bis der Decision-Takt es erlaubt — EIN Slot, prozess- und box-global.
 
     Prozess- und Box-Slot werden unter demselben Prozess-Lock vergeben: zwischen
     den Ebenen kann niemand überholen (vorher: zwei Threads, ein Weckzeitpunkt).
     Der Slot liegt hinter Cooldown-Ende und letztem Slot — auch während eines
     Cooldowns bleiben die Abstände gewahrt, am Ende entlädt sich kein Rudel.
+
+    ``deadline``: Warten, das es überschreitet, wird verweigert (DecisionWaitTooLong)
+    und belegt keinen Slot — das Warte-Budget des Aufrufs.
     """
     policy = _decision_policy()
     jitter = random.uniform(0, policy.jitter)
     with _decision_pace_lock:
         wait = _slot_wait(time.monotonic(), _decision_pace_state, policy)
+        _too_long(wait, deadline, policy)
 
         def reserve(box: dict) -> dict:
             nonlocal wait
             wait = max(wait, _slot_wait(time.time(), box, policy))
+            _too_long(wait, deadline, policy)  # hebt vor dem Schreiben an: kein Slot für einen abgelehnten Aufruf
             return {"last": time.time() + wait + jitter, "cooldown_until": box.get("cooldown_until", 0.0),
                     "strikes": int(box.get("strikes", 0))}
 
@@ -714,7 +741,9 @@ def _pace_note_rate_limit(retry_after: float | None = None) -> float:
     return wait
 
 
-def _systemone_post(url: str, bearer: str | None, payload: dict, timeout: float = 45.0) -> dict:
+def _systemone_post(
+    url: str, bearer: str | None, payload: dict, timeout: float = 45.0, deadline: float | None = None
+) -> dict:
     """POST an den System-One-Endpoint (Transport, testbar zu mocken).
 
     Prozesweiter Decision-Takt (Vorfall klark0-systemone-retry-storm 2026-11-21:
@@ -727,7 +756,7 @@ def _systemone_post(url: str, bearer: str | None, payload: dict, timeout: float 
     import urllib.error
     import urllib.request
 
-    _paced("systemone")
+    _paced("systemone", deadline=deadline)
     req = urllib.request.Request(
         url,
         data=_json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -787,14 +816,18 @@ def decide(
     url = cfg.base_url.rstrip("/") + "/systemone"
 
     attempts = max_attempts or cfg.retry.attempts
+    deadline = time.monotonic() + _decision_policy().max_wait  # Warte-Budget: Takt, Cooldown und Backoff zusammen
     err: BaseException = RuntimeError("not attempted")
     for attempt in range(attempts):
         try:
-            d = _systemone_post(url, cfg.bearer, payload, timeout=timeout)
+            d = _systemone_post(url, cfg.bearer, payload, timeout=timeout, deadline=deadline)
             answers = d.get("answers")
             if not isinstance(answers, dict) or not answers:
                 raise RuntimeError(f"empty_response: systemone lieferte keine answers ({str(d)[:120]})")
             return answers
+        except DecisionWaitTooLong as exc:
+            err = exc
+            break  # Warte-Budget erschöpft — nicht weiter blockieren
         except Exception as exc:
             err = exc
         kind = classify_error(err)
@@ -803,7 +836,11 @@ def decide(
             # Decision-Takt: gemeinsamer, progressiver Cooldown für alle Threads und Prozesse der Box
             _pace_note_rate_limit(retry_after=ra)
         if attempt < attempts - 1:
-            time.sleep(cfg.retry.delay_for(attempt + 1, ra))
+            delay = cfg.retry.delay_for(attempt + 1, ra)
+            if time.monotonic() + delay > deadline + 1e-9:
+                err = DecisionWaitTooLong(delay, _decision_policy().max_wait)
+                break
+            time.sleep(delay)
     emit_alarm("alarm", ref.provider, ref.model, classify_error(err), str(err), package=package, client=client)
     raise LLMChainExhausted(f"decide({ref}): {str(err)[:160]}")
 

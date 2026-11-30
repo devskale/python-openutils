@@ -39,7 +39,7 @@ class _Resp:
 def test_happy_path_liefert_answers(monkeypatch):
     calls = {}
 
-    def _fake_post(url, bearer, payload, timeout=45.0):
+    def _fake_post(url, bearer, payload, timeout=45.0, **_):
         calls.update(url=url, bearer=bearer, payload=payload)
         return _ok_response("partially")
 
@@ -56,7 +56,7 @@ def test_retry_bei_429_dann_erfolg(monkeypatch):
     attempts = {"n": 0}
     sleeps = []
 
-    def _fake_post(url, bearer, payload, timeout=45.0):
+    def _fake_post(url, bearer, payload, timeout=45.0, **_):
         attempts["n"] += 1
         if attempts["n"] == 1:
             raise RuntimeError("HTTP 429: too many requests")
@@ -71,7 +71,7 @@ def test_retry_bei_429_dann_erfolg(monkeypatch):
 
 
 def test_erschoepfung_raist_chain_exhausted(monkeypatch):
-    def _always_429(url, bearer, payload, timeout=45.0):
+    def _always_429(url, bearer, payload, timeout=45.0, **_):
         raise RuntimeError("HTTP 429: nope")
 
     monkeypatch.setattr(llminvoke, "_systemone_post", _always_429)
@@ -81,7 +81,7 @@ def test_erschoepfung_raist_chain_exhausted(monkeypatch):
 
 
 def test_leere_answers_sind_fehler_kein_stilles_none(monkeypatch):
-    def _bad(url, bearer, payload, timeout=45.0):
+    def _bad(url, bearer, payload, timeout=45.0, **_):
         return {"answers": {}, "usage": {}}
 
     monkeypatch.setattr(llminvoke, "_systemone_post", _bad)
@@ -95,7 +95,7 @@ def test_gateway_default_greift(monkeypatch):
     muss daraus {base}/systemone bauen (nicht api.openai o.ä.)."""
     seen = {}
 
-    def _fake_post(url, bearer, payload, timeout=45.0):
+    def _fake_post(url, bearer, payload, timeout=45.0, **_):
         seen["url"] = url
         return _ok_response()
 
@@ -116,7 +116,7 @@ def test_task_resolved_model_wenn_kein_explicit(monkeypatch):
 
     seen = {}
 
-    def _fake_post(url, bearer, payload, timeout=45.0):
+    def _fake_post(url, bearer, payload, timeout=45.0, **_):
         seen["model"] = payload["model"]
         return _ok_response()
 

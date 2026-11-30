@@ -1,9 +1,12 @@
 {
-  "_doc": "outcome = answers | LLMChainExhausted; sleeps = Wartezeiten des Aufrufs vor dem nächsten Versuch (sein Backoff); cooldowns = vom Aufruf gesetzte gemeinsame Cooldown-Dauer je 429.",
+  "_doc": "outcome = answers | LLMChainExhausted; sleeps = alle Wartezeiten des Aufrufs in Reihenfolge (sein Backoff und das Warten im Takt auf den restlichen Cooldown); cooldowns = vom Aufruf gesetzte gemeinsame Cooldown-Dauer je 429.",
+  "ohne-429": {"outcome": "answers", "sleeps": [], "cooldowns": []},
   "429-dann-ok": {"outcome": "answers", "sleeps": [4.0], "cooldowns": [4.0]},
   "429-mit-retry-after-7": {"outcome": "answers", "sleeps": [7.0], "cooldowns": [7.0]},
-  "429-mit-retry-after-500": {"outcome": "answers", "sleeps": [30.0], "cooldowns": [60.0]},
+  "429-mit-retry-after-500": {"outcome": "LLMChainExhausted", "sleeps": [30.0], "cooldowns": [60.0]},
   "dreimal-429": {"outcome": "LLMChainExhausted", "sleeps": [4.0, 8.0], "cooldowns": [4.0, 8.0, 16.0]},
   "zwei-attempts": {"outcome": "answers", "sleeps": [4.0], "cooldowns": [4.0]},
-  "leere-answers": {"outcome": "LLMChainExhausted", "sleeps": [4.0, 8.0], "cooldowns": []}
+  "leere-answers": {"outcome": "LLMChainExhausted", "sleeps": [4.0, 8.0], "cooldowns": []},
+  "budget-5-erschöpft": {"outcome": "LLMChainExhausted", "sleeps": [4.0], "cooldowns": [4.0, 12.0]},
+  "budget-120-reicht-fuer-cooldown": {"outcome": "answers", "sleeps": [30.0, 30.0], "cooldowns": [60.0]}
 }

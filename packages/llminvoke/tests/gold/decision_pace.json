@@ -54,6 +54,20 @@
     "cooldowns": [2.0, 4.0, 2.0],
     "calls": [2.0, 6.0, 28.0]
   },
+  "budget-reicht-nicht": {
+    "cooldowns": [4.0, 8.0, 16.0, 32.0],
+    "calls": [50.0],
+    "abgelehnt": [{"wartet": 32.0, "budget": 20.0}]
+  },
+  "budget-reicht-genau": {
+    "cooldowns": [4.0],
+    "calls": [4.0]
+  },
+  "budget-kleiner-als-takt": {
+    "cooldowns": [],
+    "calls": [0.0, 0.25],
+    "abgelehnt": [{"wartet": 0.25, "budget": 0.1}]
+  },
   "pfad": {
     "pytest-ohne-vorgabe": null,
     "pytest-mit-vorgabe": "/absichtlich/pace.json",
