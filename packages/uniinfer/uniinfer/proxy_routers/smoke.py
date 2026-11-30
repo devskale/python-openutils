@@ -8,6 +8,7 @@ their reasoning doesn't eat the whole response.
 import asyncio
 import json
 import logging
+import os
 import time
 from typing import Any
 
@@ -33,6 +34,32 @@ DEFAULT_PER_PROVIDER = 3
 DEFAULT_PROMPT = "Say hello."
 # Per-model smoke timeout (seconds). Reasoning models can take a while.
 PER_MODEL_TIMEOUT = 60.0
+
+
+def _self_base(request: Request) -> str:
+    """Base-URL for the surface self-call: this process's own listening
+    socket over plain HTTP — NOT request.base_url.
+
+    Behind a TLS-terminating proxy (nginx → uvicorn with default
+    proxy_headers/forwarded_allow_ips=127.0.0.1) the ASGI scope mixes the
+    forwarded scheme (https, X-Forwarded-Proto) with the local socket address
+    (127.0.0.1:<port>), so request.base_url becomes "https://127.0.0.1:8124" —
+    TLS against a plaintext port fails in ~14 ms with
+    `SSL: RECORD_LAYER_FAILURE`, independent of the model under test
+    (incident 2026-11-30: /v1/system/smoke reported hab@ and tu@qwen-3.8-27b
+    dead while the real chat router answered). Override for special setups:
+    UNIINFER_SELF_BASE_URL (e.g. an external base URL).
+    """
+    env = os.environ.get("UNIINFER_SELF_BASE_URL")
+    if env:
+        return env.rstrip("/")
+    server = request.scope.get("server")
+    if isinstance(server, (tuple, list)) and len(server) == 2:
+        host, port = server[0], server[1]
+        if host in ("0.0.0.0", "::", ""):
+            host = "127.0.0.1"
+        return f"http://{host}:{port}"
+    return str(request.base_url).rstrip("/")
 
 
 async def _smoke_surface_one(
@@ -256,7 +283,7 @@ def create_smoke_router() -> APIRouter:
                         api_bearer_token=api_bearer_token,
                     )
                 else:
-                    base = str(request.base_url).rstrip("/")
+                    base = _self_base(request)
                     entry: dict[str, Any] = {}
                     for surface in surface_list:
                         entry[surface] = await _smoke_surface_one(
