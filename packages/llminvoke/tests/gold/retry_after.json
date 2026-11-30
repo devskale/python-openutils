@@ -1,0 +1,20 @@
+{
+  "_doc": "retry_after = Sekunden, die _extract_retry_after() liefert (null = keiner). Beim Transport zusätzlich error_type (classify_error) und cause (Typ der Ursache).",
+  "header-sekunden": {"retry_after": 7.0},
+  "header-sekunden-bruch": {"retry_after": 2.5},
+  "header-millisekunden": {"retry_after": 2.5},
+  "header-datum-vergangen": {"retry_after": 0.0},
+  "header-unlesbar": {"retry_after": null},
+  "header-fehlt": {"retry_after": null},
+  "header-andere-schreibweise": {"retry_after": 9.0},
+  "attribut": {"retry_after": 5.0},
+  "attribut-an-der-ursache": {"retry_after": 5.0},
+  "header-an-der-ursache": {"retry_after": 11.0},
+  "meldung": {"retry_after": 9.0},
+  "nichts": {"retry_after": null},
+  "transport": {
+    "429-mit-retry-after": {"retry_after": 7.0, "error_type": "rate_limited", "cause": "HTTPError"},
+    "503-mit-retry-after": {"retry_after": 3.0, "error_type": "server_error", "cause": "HTTPError"},
+    "429-ohne-retry-after": {"retry_after": null, "error_type": "rate_limited", "cause": "HTTPError"}
+  }
+}

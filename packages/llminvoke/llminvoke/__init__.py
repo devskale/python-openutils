@@ -34,14 +34,17 @@ from uniinfer import (
 
 from llminvoke.config import (
     PERMANENT_ERRORS,
+    DecisionPolicy,
     ModelRef,
     ResolvedConfig,
     RetryPolicy,
     _extract_retry_after,
+    _retry_after_from_headers,
     classify_error,
     emit_alarm,
     get_model_info,
     is_dsgvo_provider,
+    resolve_decision_policy,
     resolve_model,
 )
 
@@ -62,6 +65,7 @@ __all__ = [
     "resolve_model",
     "ResolvedConfig",
     "RetryPolicy",
+    "DecisionPolicy",
     "ModelRef",
     "get_model_info",
     "is_dsgvo_provider",
@@ -568,15 +572,25 @@ def _extract_served_meta(ref: ModelRef, response: object) -> dict:
     }
 
 
-# ── Decision-Takt: prozessweiter Mindestabstand + 429-Cooldown ─────────
+# ── Decision-Takt: ein Slot je Intervall + progressiver 429-Cooldown ─────
 # Vorfall klark0-systemone-retry-storm (2026-11-21): Batch-Parallelität
 # (Decisions sind ~0.2s schnell) lief >4 req/s gegen ein Bucket mit 240/min.
-# Der Takt gilt PRO PROZESS (Worker = 1 Prozess mit Threads): max ~4
-# Decisions/s, nach einer 429 gemeinsamer Cooldown (alle Threads bremsen).
-_DECISION_MIN_INTERVAL = 0.25          # s — ~4/s Deckel pro Prozess
-_DECISION_429_COOLDOWN = 5.0           # s — globaler Cooldown nach rate_limit
+# Drei Bremsen, drei Aufgaben (Werte: models.yml → default.decision):
+#   Takt      — Mindestabstand zweier Decisions, pro Prozess UND box-global
+#               (pdf2md-Jobs sind je eigene Prozesse → flock-Datei).
+#   Backoff   — wartet nur den EINEN Aufruf, der die 429 bekam (RetryPolicy).
+#   Cooldown  — gemeinsame Pause aller Caller der Box nach einer 429; je
+#               weitere 429 in Folge länger, nach Ruhe wieder vorn.
+# Issue llminvoke-test-decision-pace-flaky (2026-11-30): Prozess- und Box-Slot
+# wurden getrennt vergeben — Threads überholten einander zwischen den Ebenen
+# und landeten auf demselben Weckzeitpunkt. Jetzt EIN Zug unter dem Prozess-Lock.
 _decision_pace_lock = threading.Lock()
-_decision_pace_state: dict[str, float] = {"last": 0.0, "cooldown_until": 0.0}
+_decision_pace_state: dict = {"last": 0.0, "cooldown_until": 0.0, "strikes": 0}
+
+
+def _decision_policy() -> DecisionPolicy:
+    """Takt-Werte je Aufruf frisch — das Box-Overlay bleibt ohne Redeploy editierbar."""
+    return resolve_decision_policy()
 
 
 def _pace_file_path() -> str:
@@ -585,83 +599,105 @@ def _pace_file_path() -> str:
     return os.environ.get("LLMINVOKE_DECISION_PACE_FILE", "/tmp/llminvoke-decision-pace.json")
 
 
-def _paced(channel: str = "systemone") -> None:
-    """Blockiere, bis der Decision-Takt es erlaubt (prozess- UND box-global).
+def _box_read_write(update) -> tuple[dict, dict] | None:
+    """Box-Datei unter flock lesen, ``update(alt)`` anwenden, zurückschreiben.
 
-    Zwei Ebenen (Vorfall 2026-11-21/251-min-Nachweis): in-memory Lock für
-    Threads desselben Prozesses + flock-geschützte Timestamp-Datei für alle
-    Subprozesse der Box. Fällt die Datei nicht (schreibbar), greift nur der
-    Prozess-Takt (fail-open — ein Takt-Fehler darf Decisions nicht töten).
+    Liefert (alt, neu); ist die Datei nicht nutzbar: None — fail-open, der
+    Prozess-Takt greift weiter (ein Takt-Fehler darf Decisions nicht töten).
     """
-    wait = 0.0
-    # Ebene 1: Prozess-Takt (Threads) — Reservierung INKL. Jitter, damit die
-    # Mindestabstände auch unter Jitter monoton bleiben (Vorfall: 0.023s-Lücke,
-    # späterer Thread zog weniger Jitter und rückte näher).
-    jitter = random.uniform(0, 0.05)
+    try:
+        import fcntl
+        import json as _json
+
+        with open(_pace_file_path(), "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                raw = fh.read().strip()
+                old = _json.loads(raw) if raw else {}
+                if not isinstance(old, dict):
+                    raise ValueError(f"kein JSON-Objekt: {raw[:60]}")
+                new = update(dict(old))
+                fh.seek(0)
+                fh.truncate()
+                fh.write(_json.dumps(new))
+                fh.flush()
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+        return old, new
+    except (OSError, ValueError):
+        return None
+
+
+def _slot_wait(now: float, state: dict, policy: DecisionPolicy) -> float:
+    """Wartezeit bis zum nächsten freien Slot: nach Cooldown-Ende UND hinter dem letzten Slot."""
+    return max(0.0, float(state.get("cooldown_until", 0.0)) - now,
+               float(state.get("last", 0.0)) + policy.min_interval - now)
+
+
+def _cooldown(now: float, state: dict, policy: DecisionPolicy) -> tuple[int, float]:
+    """(Stufe, Dauer) für die nächste 429 — war die Box nach dem letzten Cooldown
+    ``cooldown_reset_after`` lang ohne 429, beginnt die Leiter wieder vorn."""
+    strikes = int(state.get("strikes", 0))
+    if now >= float(state.get("cooldown_until", 0.0)) + policy.cooldown_reset_after:
+        strikes = 0
+    return strikes, policy.cooldowns[min(strikes, len(policy.cooldowns) - 1)]
+
+
+def _paced(channel: str = "systemone") -> None:
+    """Blockiere, bis der Decision-Takt es erlaubt — EIN Slot, prozess- und box-global.
+
+    Prozess- und Box-Slot werden unter demselben Prozess-Lock vergeben: zwischen
+    den Ebenen kann niemand überholen (vorher: zwei Threads, ein Weckzeitpunkt).
+    Der Slot liegt hinter Cooldown-Ende und letztem Slot — auch während eines
+    Cooldowns bleiben die Abstände gewahrt, am Ende entlädt sich kein Rudel.
+    """
+    policy = _decision_policy()
+    jitter = random.uniform(0, policy.jitter)
     with _decision_pace_lock:
-        now = time.monotonic()
-        if now >= _decision_pace_state["cooldown_until"]:
-            earliest = _decision_pace_state["last"] + _DECISION_MIN_INTERVAL
-            if now < earliest:
-                wait = earliest - now
+        wait = _slot_wait(time.monotonic(), _decision_pace_state, policy)
+
+        def reserve(box: dict) -> dict:
+            nonlocal wait
+            wait = max(wait, _slot_wait(time.time(), box, policy))
+            return {"last": time.time() + wait + jitter, "cooldown_until": box.get("cooldown_until", 0.0),
+                    "strikes": int(box.get("strikes", 0))}
+
+        _box_read_write(reserve)
         _decision_pace_state["last"] = time.monotonic() + wait + jitter
-    wait += jitter
-    # Ebene 2: Box-Takt (Prozesse) — flock-atomic read-modify-write
-    try:
-        import fcntl
-        import json as _json
-        path = _pace_file_path()
-        with open(path, "a+", encoding="utf-8") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            try:
-                fh.seek(0)
-                raw = fh.read().strip()
-                box = _json.loads(raw) if raw else {}
-                bnow = time.time()
-                bcd = float(box.get("cooldown_until", 0.0))
-                blast = float(box.get("last", 0.0))
-                if bnow < bcd:
-                    bwait = bcd - bnow
-                else:
-                    bearliest = blast + _DECISION_MIN_INTERVAL
-                    bwait = max(0.0, bearliest - bnow)
-                new_last = bnow + bwait + jitter
-                fh.seek(0)
-                fh.truncate()
-                fh.write(_json.dumps({"last": new_last, "cooldown_until": bcd if bnow < bcd else 0.0}))
-                fh.flush()
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
-            wait = max(wait, bwait + jitter)
-    except OSError:
-        pass  # fail-open: Prozess-Takt greift weiterhin
+    wait += jitter   # der Jitter steckt in beiden Reservierungen — Abstände bleiben ≥ Intervall
     if wait > 0:
-        time.sleep(wait)   # Jitter steckt bereits in der Reservierung — Abstände bleiben ≥ Intervall
+        time.sleep(wait)
 
 
-def _pace_note_rate_limit() -> None:
-    """Nach einer 429: gemeinsamen Cooldown setzen — Prozess UND Box."""
+def _pace_note_rate_limit(retry_after: float | None = None) -> float:
+    """Nach einer 429: gemeinsamen Cooldown setzen — Prozess UND Box. Liefert die Dauer in s.
+
+    Progressiv: die k-te 429 in Folge wartet ``policy.cooldowns[k-1]`` (letzter
+    Wert = Deckel). Verlangt der Server per Retry-After mehr, gilt das — bis
+    zum Deckel. Der Backoff des einzelnen Aufrufs (RetryPolicy) wird nicht
+    addiert: sein nächster Versuch wartet nur den dann noch restlichen Cooldown.
+    """
+    policy = _decision_policy()
+
+    def at_least(wait: float) -> float:  # Retry-After: Wunsch des Servers, gedeckelt
+        if retry_after is None:
+            return wait
+        return max(wait, min(retry_after, policy.cooldowns[-1]))
+
     with _decision_pace_lock:
-        _decision_pace_state["cooldown_until"] = time.monotonic() + _DECISION_429_COOLDOWN
-    try:
-        import fcntl
-        import json as _json
-        path = _pace_file_path()
-        with open(path, "a+", encoding="utf-8") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            try:
-                fh.seek(0)
-                raw = fh.read().strip()
-                box = _json.loads(raw) if raw else {}
-                box["cooldown_until"] = time.time() + _DECISION_429_COOLDOWN
-                fh.seek(0)
-                fh.truncate()
-                fh.write(_json.dumps(box))
-                fh.flush()
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
-    except OSError:
-        pass
+        strikes, wait = _cooldown(time.monotonic(), _decision_pace_state, policy)
+        wait = at_least(wait)
+
+        def note(box: dict) -> dict:
+            nonlocal strikes, wait
+            bstrikes, bwait = _cooldown(time.time(), box, policy)
+            strikes, wait = max(strikes, bstrikes), max(wait, at_least(bwait))
+            return {"last": box.get("last", 0.0), "cooldown_until": time.time() + wait, "strikes": strikes + 1}
+
+        _box_read_write(note)
+        _decision_pace_state.update(cooldown_until=time.monotonic() + wait, strikes=strikes + 1)
+    return wait
 
 
 def _systemone_post(url: str, bearer: str | None, payload: dict, timeout: float = 45.0) -> dict:
@@ -692,7 +728,11 @@ def _systemone_post(url: str, bearer: str | None, payload: dict, timeout: float 
             body = e.read().decode("utf-8", "replace")[:200]
         except Exception:
             pass
-        raise RuntimeError(f"HTTP {e.code}: {body}") from e
+        err = RuntimeError(f"HTTP {e.code}: {body}")
+        retry_after = _retry_after_from_headers(getattr(e, "headers", None))
+        if retry_after is not None:
+            err.retry_after = retry_after  # type: ignore[attr-defined]
+        raise err from e
 
 
 def decide(
@@ -744,10 +784,11 @@ def decide(
         except Exception as exc:
             err = exc
         kind = classify_error(err)
+        ra = _extract_retry_after(err) if kind == "rate_limited" else None
         if kind == "rate_limited":
-            _pace_note_rate_limit()   # Decision-Takt: gemeinsamer Cooldown für alle Threads (Vorfall 2026-11-21)
+            # Decision-Takt: gemeinsamer, progressiver Cooldown für alle Threads und Prozesse der Box
+            _pace_note_rate_limit(retry_after=ra)
         if attempt < attempts - 1:
-            ra = _extract_retry_after(err) if kind == "rate_limited" else None
             time.sleep(cfg.retry.delay_for(attempt + 1, ra))
     emit_alarm("alarm", ref.provider, ref.model, classify_error(err), str(err), package=package, client=client)
     raise LLMChainExhausted(f"decide({ref}): {str(err)[:160]}")

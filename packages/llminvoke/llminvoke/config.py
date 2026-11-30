@@ -32,6 +32,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -48,8 +49,10 @@ except ImportError:  # pragma: no cover
 __all__ = [
     "ModelRef",
     "RetryPolicy",
+    "DecisionPolicy",
     "ResolvedConfig",
     "resolve_model",
+    "resolve_decision_policy",
     "get_model_info",
     "is_dsgvo_provider",
     "classify_error",
@@ -107,6 +110,19 @@ class RetryPolicy:
         if self.backoff == "exponential":
             return min(self.base_delay * (2 ** attempt), self.max_delay)
         return min(self.base_delay, self.max_delay)  # fixed
+
+
+@dataclass(frozen=True)
+class DecisionPolicy:
+    """Takt und 429-Cooldown der Decisions (``default.decision`` in models.yml).
+
+    Der Backoff des EINEN Aufrufs ist die RetryPolicy; hier steht, was ALLE
+    Caller der Box teilen: der Mindestabstand und die Cooldown-Leiter.
+    """
+    min_interval: float = 0.25          # s — Mindestabstand zweier Decisions (Prozess und Box)
+    jitter: float = 0.05                # s — zufälliger Zusatzabstand
+    cooldowns: tuple[float, ...] = (4.0, 8.0, 16.0, 32.0, 60.0)  # s — je weitere 429 in Folge; letzter Wert = Deckel
+    cooldown_reset_after: float = 60.0  # s — keine 429 so lange nach Cooldown-Ende → Leiter wieder vorn
 
 
 @dataclass
@@ -258,6 +274,40 @@ def _parse_retry(raw: dict | None, fallback: RetryPolicy) -> RetryPolicy:
         max_delay=float(raw.get("max_delay", fallback.max_delay)),
         honor_retry_after=bool(raw.get("honor_retry_after", fallback.honor_retry_after)),
     )
+
+
+def _parse_decision(raw: Any) -> DecisionPolicy:
+    """``default.decision`` → DecisionPolicy. Fehlt der Abschnitt: Defaults.
+
+    Fehlerhafte Werte werden LAUT gemeldet — ein Takt mit Tippfehler darf
+    nicht still auf Defaults weiterlaufen.
+    """
+    if raw is None:
+        return DecisionPolicy()
+    if not isinstance(raw, dict):
+        raise ValueError(f"models.yml: default.decision muss ein Mapping sein (ist {type(raw).__name__})")
+    try:
+        cooldowns = tuple(float(c) for c in raw.get("cooldowns", DecisionPolicy.cooldowns))
+        policy = DecisionPolicy(
+            min_interval=float(raw.get("min_interval", DecisionPolicy.min_interval)),
+            jitter=float(raw.get("jitter", DecisionPolicy.jitter)),
+            cooldowns=cooldowns,
+            cooldown_reset_after=float(raw.get("cooldown_reset_after", DecisionPolicy.cooldown_reset_after)),
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"models.yml: default.decision unlesbar: {exc}") from exc
+    if not cooldowns or any(c <= 0 for c in cooldowns):
+        raise ValueError("models.yml: default.decision.cooldowns — nicht leer, jede Stufe > 0")
+    if policy.min_interval < 0 or policy.jitter < 0 or policy.cooldown_reset_after < 0:
+        raise ValueError("models.yml: default.decision — keine negativen Werte")
+    return policy
+
+
+def resolve_decision_policy() -> DecisionPolicy:
+    """Takt + Cooldown der Decisions: ``default.decision`` aus der Registry, das Box-Overlay hat Vorrang."""
+    catalog = _load_registry().get("default") or {}
+    overlay = _load_overlay().get("default") or {}
+    return _parse_decision(_deep_merge(catalog, overlay).get("decision"))
 
 
 def _filter_dsgvo(refs: list[ModelRef], dsgvo_required: bool) -> list[ModelRef]:
@@ -516,20 +566,53 @@ def classify_error(error: BaseException) -> str:
 
 
 def _extract_retry_after(error: BaseException) -> float | None:
-    """Best-effort: pull a retry-after value (seconds) from an error."""
-    # direct attribute (some HTTP libs expose it)
-    for attr in ("retry_after", "retryAfter"):
-        val = getattr(error, attr, None)
-        if val is not None:
-            try:
-                return float(val)
-            except (TypeError, ValueError):
-                pass
+    """Best-effort: Wartezeit (Sekunden) aus einem Fehler holen — Attribut,
+    ``Retry-After``-Header (auch in der Ursachen-Kette) oder Meldung."""
+    cause: BaseException | None = error
+    while cause is not None:
+        for attr in ("retry_after", "retryAfter"):
+            val = getattr(cause, attr, None)
+            if val is not None:
+                try:
+                    return float(val)
+                except (TypeError, ValueError):
+                    pass
+        for headers in (getattr(cause, "headers", None), getattr(getattr(cause, "response", None), "headers", None)):
+            seconds = _retry_after_from_headers(headers)
+            if seconds is not None:
+                return seconds
+        cause = cause.__cause__
     # parse from message: "retry after 5" / "retry-after: 5"
     msg = str(error).lower()
     m = re.search(r"retry[- ]after[:\s]+(\d+(?:\.\d+)?)", msg)
     if m:
         return float(m.group(1))
+    return None
+
+
+def _retry_after_from_headers(headers: Any) -> float | None:
+    """``Retry-After`` nach RFC 9110 §10.2.3: Sekunden oder HTTP-Datum → Sekunden.
+
+    Dazu das nicht standardisierte ``retry-after-ms`` (Millisekunden-genau).
+    Kein Header → None.
+    """
+    get = getattr(headers, "get", None)
+    if get is None:
+        return None
+    for name, scale in (("retry-after-ms", 0.001), ("retry-after", 1.0)):
+        raw = get(name)
+        if raw is None and isinstance(headers, dict):
+            raw = get(name.title())  # plain dict in anderer Schreibweise ("Retry-After")
+        if raw is None:
+            continue
+        try:
+            return max(0.0, float(raw) * scale)
+        except (TypeError, ValueError):
+            if name == "retry-after":
+                try:
+                    return max(0.0, parsedate_to_datetime(str(raw)).timestamp() - time.time())
+                except (TypeError, ValueError, OverflowError):
+                    pass
     return None
 
 

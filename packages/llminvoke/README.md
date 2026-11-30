@@ -126,6 +126,26 @@ empty response                    → treated as failure → backup
 
 429 means "slow down" — retry with delay (lowers rate), not "switch models".
 
+### Decision-Takt (`decide` only)
+
+Decisions are fast (~0.2 s), so batch parallelism outruns the shared gateway
+bucket (incident 2026-11-21). Three brakes, three jobs — values live in
+`models.yml` → `default.decision`:
+
+```
+Takt      min spacing between two decisions, per process AND box-wide
+          (flock file — pdf2md jobs are separate processes)        0.25 s
+Backoff   waits only the ONE call that got the 429 (RetryPolicy)   4s→8s, cap 30s
+Cooldown  shared pause for every caller on the box after a 429; each
+          further 429 in a row takes the next step (last = cap)    4s→8s→16s→32s→60s
+          60 s quiet after a cooldown → the ladder starts over
+```
+
+A call waits the **maximum** of its backoff and the remaining cooldown, never
+the sum. A `Retry-After` header raises the cooldown (capped at the ladder's last
+step). Process and box slot are reserved in one atomic step — no thread can
+overtake another between the two levels.
+
 ## Alarms
 
 Empty responses and hard failures emit structured alarms (`emit_alarm`) — the worker surfaces recent alarms via an endpoint for healthcheck/UI.

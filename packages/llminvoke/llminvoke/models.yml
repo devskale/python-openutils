@@ -139,6 +139,11 @@ default:
     base_delay: 2.0          # seconds — first retry wait
     max_delay: 30.0          # backoff cap
     honor_retry_after: true  # obey Retry-After header on 429s
+  decision:                    # Decision-Takt der System-One-Decisions (llminvoke.decide) — gilt für ALLE Caller der Box
+    min_interval: 0.25         # s — Mindestabstand zweier Decisions, pro Prozess und box-global
+    jitter: 0.05               # s — zufälliger Zusatzabstand (entzerrt parallele Takte)
+    cooldowns: [4, 8, 16, 32, 60]  # s — gemeinsame Pause nach einer 429: je weitere 429 in Folge die nächste Stufe, letzter Wert = Deckel
+    cooldown_reset_after: 60   # s — ruht die Box so lange nach Cooldown-Ende, beginnt die Reihe wieder vorn
 
 # ── Per-package task-type defaults (optional) ──────────────────────────
 # Packages can declare per-task overrides here. These are the ENGINEERING

@@ -1,0 +1,17 @@
+{
+  "_doc": [
+    "decide() bei 429 (tests/test_decide_429.py): Der Backoff des Aufrufs (RetryPolicy, models.yml default.retry)",
+    "und der gemeinsame Cooldown (DecisionPolicy) spielen zusammen — ein Aufruf wartet das Maximum, nie die Summe.",
+    "post = Reihenfolge der Transport-Antworten: ok | 429 | 429 ra=S (mit Retry-After von S Sekunden) | empty.",
+    "Ist die Liste kürzer als die Versuche, wiederholt sich der letzte Eintrag. max_attempts = Versuche des Aufrufs.",
+    "Erwartungen: tests/gold/decide_429.json. Run: uv run --with pytest python -m pytest tests/test_decide_429.py"
+  ],
+  "cases": [
+    {"id": "429-dann-ok", "post": ["429", "ok"]},
+    {"id": "429-mit-retry-after-7", "post": ["429 ra=7", "ok"]},
+    {"id": "429-mit-retry-after-500", "post": ["429 ra=500", "ok"]},
+    {"id": "dreimal-429", "post": ["429", "429", "429"]},
+    {"id": "zwei-attempts", "post": ["429", "ok"], "max_attempts": 2},
+    {"id": "leere-answers", "post": ["empty"]}
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "_doc": [
+    "Retry-After-Auswertung (tests/test_retry_after.py): RFC 9110 §10.2.3 — Sekunden oder HTTP-Datum.",
+    "extrakt: Fehler, den _extract_retry_after() liest. message = Text; attr = Attribut retry_after am Fehler;",
+    "cause_attr / cause_headers = dasselbe an der Ursache (__cause__); headers = Retry-After-Header direkt am Fehler,",
+    "als email.message.Message (Groß-/Kleinschreibung egal) oder — headers_kind dict — als plain dict.",
+    "transport: echter HTTP-Fehler durch _systemone_post() — was kommt beim Aufrufer an?",
+    "Erwartungen: tests/gold/retry_after.json. Run: uv run --with pytest python -m pytest tests/test_retry_after.py"
+  ],
+  "extrakt": [
+    {"id": "header-sekunden", "headers": {"retry-after": "7"}},
+    {"id": "header-sekunden-bruch", "headers": {"retry-after": "2.5"}},
+    {"id": "header-millisekunden", "headers": {"retry-after-ms": "2500"}},
+    {"id": "header-datum-vergangen", "headers": {"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"}},
+    {"id": "header-unlesbar", "headers": {"retry-after": "bald"}},
+    {"id": "header-fehlt", "headers": {}},
+    {"id": "header-andere-schreibweise", "headers": {"Retry-After": "9"}, "headers_kind": "dict"},
+    {"id": "attribut", "attr": 5},
+    {"id": "attribut-an-der-ursache", "cause_attr": 5},
+    {"id": "header-an-der-ursache", "cause_headers": {"retry-after": "11"}},
+    {"id": "meldung", "message": "HTTP 429: retry-after: 9"},
+    {"id": "nichts", "message": "HTTP 429: too many requests"}
+  ],
+  "transport": [
+    {"id": "429-mit-retry-after", "status": 429, "headers": {"Retry-After": "7"}},
+    {"id": "503-mit-retry-after", "status": 503, "headers": {"Retry-After": "3"}},
+    {"id": "429-ohne-retry-after", "status": 429, "headers": {}}
+  ]
+}

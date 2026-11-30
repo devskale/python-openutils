@@ -1,0 +1,99 @@
+{
+  "_doc": [
+    "Decision-Takt als logischer Zeitplan unter simulierter Uhr (tests/test_decision_pace.py).",
+    "Schritte je Fall (steps), in Reihenfolge auf EINER Uhr:",
+    "  call                 — ein Aufruf von _paced(); der Rückkehr-Zeitpunkt wird notiert",
+    "  threads N            — N parallele Aufrufe; die Reihenfolge der Reservierungen bleibt dem Scheduler überlassen",
+    "  429                  — _pace_note_rate_limit(); die gesetzte Cooldown-Dauer wird notiert",
+    "  429 retry_after=S    — dito, der Server verlangt S Sekunden",
+    "  wait S               — Zeit um S Sekunden vorschieben, niemand ruft an",
+    "policy = DecisionPolicy für den Fall; was fehlt, ist der Klassen-Default (4 / 8 / 16 / 32 / 60, Rücksetzen nach 60).",
+    "jitter = Drehbuch für random.uniform(), je _paced()-Aufruf ein Wert. Konstant halten: die Ziehung passiert",
+    "vor dem Lock, eine andere Zuordnung zur Reservierungs-Reihenfolge gäbe es nicht.",
+    "pace_file false = Box-Datei nicht schreibbar (Fail-open-Pfad: nur der Prozess-Takt wirkt).",
+    "Erwartungen je Fall: tests/gold/decision_pace.json. Run: uv run --with pytest python -m pytest tests/test_decision_pace.py"
+  ],
+  "cases": [
+    {
+      "id": "threads-4-nur-prozess",
+      "steps": ["threads 4"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0, 0, 0, 0],
+      "pace_file": false
+    },
+    {
+      "id": "threads-4-box-datei",
+      "steps": ["threads 4"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0.02, 0.02, 0.02, 0.02]
+    },
+    {
+      "id": "threads-4-kurzes-intervall",
+      "steps": ["threads 4"],
+      "policy": {"min_interval": 0.05},
+      "jitter": [0, 0, 0, 0]
+    },
+    {
+      "id": "seq-2-jitter-rueckgang",
+      "steps": ["call", "call"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0.05, 0.0],
+      "pace_file": false,
+      "note": "Vorfall 21.11.2026 (0.023-s-Lücke): der spätere Aufruf zieht weniger Jitter und rückt näher"
+    },
+    {
+      "id": "429-dann-4-threads-nur-prozess",
+      "steps": ["429", "threads 4"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0, 0, 0, 0],
+      "pace_file": false
+    },
+    {
+      "id": "429-dann-4-threads-box-datei",
+      "steps": ["429", "threads 4"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0, 0, 0, 0]
+    },
+    {
+      "id": "429-leiter-nur-prozess",
+      "steps": ["429", "call", "429", "call", "429", "call", "429", "call", "429", "call", "429", "call", "wait 200", "429", "call"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0, 0, 0, 0, 0, 0, 0],
+      "pace_file": false
+    },
+    {
+      "id": "429-leiter-box-datei",
+      "steps": ["429", "call", "429", "call", "429", "call", "429", "call", "429", "call", "429", "call", "wait 200", "429", "call"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0, 0, 0, 0, 0, 0, 0]
+    },
+    {
+      "id": "429-mit-retry-after",
+      "steps": ["429 retry_after=20", "call", "429 retry_after=500", "call"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0, 0],
+      "pace_file": false
+    },
+    {
+      "id": "429-ruhe-setzt-zurueck",
+      "steps": ["429", "wait 70", "429", "call"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0],
+      "pace_file": false
+    },
+    {
+      "id": "429-kurz-nach-cooldown-stuft-weiter",
+      "steps": ["429", "wait 30", "429", "call"],
+      "policy": {"min_interval": 0.25},
+      "jitter": [0],
+      "pace_file": false
+    },
+    {
+      "id": "eigene-leiter",
+      "steps": ["429", "call", "429", "call", "wait 20", "429", "call"],
+      "policy": {"min_interval": 0.25, "cooldowns": [2, 4, 8], "cooldown_reset_after": 10},
+      "jitter": [0, 0, 0],
+      "pace_file": false
+    }
+  ]
+}
