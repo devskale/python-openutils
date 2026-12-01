@@ -36,11 +36,13 @@ done
 if [ -n "$REPOS_LIB" ]; then
   MACHINE="$(REPOS_YAML="$REPOS_YAML_PATH" "$REPOS_LIB" machine 2>/dev/null)"
 fi
-# Launch-Vertrag der Console-Scripts (verify_imports): die Logik liegt im Metarepo-Modul —
-# fehlt es (Standalone-Checkout ohne Metarepo), warnt verify_imports und prüft nur
-# die Toplevel-Module.
+# Launch-Vertrag der Console-Scripts (verify_imports) + Manifest-Helfer (Extras, git-Sources):
+# die Logik liegt in Metarepo-Modulen — fehlen sie (Standalone-Checkout ohne Metarepo),
+# warnt verify_imports und prüft nur die Toplevel-Module; Extras/git-Sources fallen auf leer.
 UVINIT_VERIFY=""
+UVINIT_MANIFEST=""
 [ -n "$REPOS_LIB" ] && [ -f "$(dirname "$REPOS_LIB")/uvinit_verify.py" ] && UVINIT_VERIFY="$(dirname "$REPOS_LIB")/uvinit_verify.py"
+[ -n "$REPOS_LIB" ] && [ -f "$(dirname "$REPOS_LIB")/manifest.py" ] && UVINIT_MANIFEST="$(dirname "$REPOS_LIB")/manifest.py"
 [ -n "$MACHINE" ] || MACHINE="$(hostname -s 2>/dev/null)"   # last-resort fallback
 SUCCESS_COUNT=0
 FAIL_COUNT=0
@@ -227,15 +229,11 @@ get_installed_version() {
   fi
 }
 
-# Extras a package actually defines — keys under [project.optional-dependencies].
-defined_extras() {  # $1 = package dir → prints space-sep defined extra names
-  local f="$1/pyproject.toml"
-  [ -f "$f" ] || return
-  awk '
-    /^\[project\.optional-dependencies\]/ { inopt = 1; next }
-    /^\[/ { inopt = 0 }
-    inopt && /^[A-Za-z0-9_.-]+[[:space:]]*=/ { sub(/[[:space:]]*=.*/, ""); print }
-  ' "$f"
+# Extras a package actually defines — keys under [project.optional-dependencies]
+# (tomllib, kein awk — User-Regel 2026-12-01; Logik: scripts/lib/manifest.py extras).
+defined_extras() {  # $1 = package dir → prints defined extra names, one per line
+  [ -n "$UVINIT_MANIFEST" ] || return 0
+  python3 "$UVINIT_MANIFEST" extras "$1" 2>/dev/null
 }
 
 # Per-package uv-sync extras: CLI --extra flags + machine setupoptions (repos.yml).
