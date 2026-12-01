@@ -12,10 +12,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 if [ "${1:-}" = "--all" ]; then
-  paths=$(find packages -mindepth 2 -maxdepth 2 -name uv.lock | sed 's|/[^/]*$||' | sort -u)
+  paths=$(find packages -mindepth 2 -maxdepth 2 -name uv.lock -exec dirname {} \; | sort -u)
 else
   paths=$(git diff --cached --name-only -- 'packages/*/pyproject.toml' 'packages/*/uv.lock' \
-    | sed 's|/[^/]*$||' | sort -u)
+    | while IFS= read -r p; do dirname -- "$p"; done | sort -u)
 fi
 
 [ -n "$paths" ] || exit 0
