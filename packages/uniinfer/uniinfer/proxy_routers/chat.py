@@ -14,6 +14,7 @@ from uniinfer.errors import (
     ProviderError,
     RateLimitError,
     UniInferError,
+    format_wait,
 )
 from uniinfer.provider_access import _resolve_credgoo_service, get_embeddings
 from uniinfer.proxy_schemas.chat import (
@@ -162,6 +163,8 @@ def create_chat_router(
                         if e.response_body
                         else str(e)
                     )
+                    if e.retry_after:
+                        _detail = f"{_detail} (wait ~{format_wait(e.retry_after)})"
                     get_key_usage().note(api_bearer_token, provider_model, provider_api_key)
                     get_stats().record(
                         provider_model,
@@ -303,6 +306,8 @@ def create_chat_router(
         except RateLimitError as e:
             detail = f"{e} | Response: {e.response_body}" if e.response_body else str(e)
             _ra = getattr(e, "retry_after", None)
+            if _ra:
+                detail = f"{detail} (wait ~{format_wait(_ra)})"
             raise HTTPException(
                 status_code=getattr(e, "status_code", 429) or 429,
                 detail=detail,
@@ -411,6 +416,8 @@ def create_chat_router(
         except RateLimitError as e:
             detail = f"{e} | Response: {e.response_body}" if e.response_body else str(e)
             _ra = getattr(e, "retry_after", None)
+            if _ra:
+                detail = f"{detail} (wait ~{format_wait(_ra)})"
             raise HTTPException(
                 status_code=getattr(e, "status_code", 429) or 429,
                 detail=detail,
