@@ -411,6 +411,27 @@ summary() {
   return 0
 }
 
+# Modules behind the [project.scripts] entries that a launcher on this box
+# starts by name (.venv/bin/<script> in subprocess_config.yaml or a unit
+# template). Those run from site-packages, without the checkout on sys.path —
+# so their import must work from a neutral directory.
+console_script_modules_in_use() {  # $1 = package dir → prints one "pkg.mod" per used entry
+  local dir="$1" line name target mod
+  [ -f "$dir/pyproject.toml" ] || return 0
+  sed -n '/^\[project\.scripts\]/,/^\[/{/^[[:space:]]*[A-Za-z0-9_.-]*[[:space:]]*=/p}' "$dir/pyproject.toml" \
+  | while IFS= read -r line; do
+    name="$(printf '%s' "${line%%=*}" | tr -d '[:space:]')"
+    target="${line#*=}"
+    target="$(printf '%s' "$target" | tr -d '[:space:]"')"
+    mod="${target%%:*}"
+    [ -n "$mod" ] || continue
+    if grep -qE "bin/${name}([[:space:]\"']|$)" "$ROOT_DIR"/packages/*/*.service.in "$ROOT_DIR"/packages/*/*/*.service.in \
+         "$ROOT_DIR"/packages/*/subprocess_config.yaml "$ROOT_DIR"/packages/*/*/subprocess_config.yaml 2>/dev/null; then
+      printf '%s\n' "$mod"
+    fi
+  done
+}
+
 verify_imports() {
   # Failsafe before disrupting running services: smoke-import each synced
   # package's top-level module. Catches stale/broken venvs that `uv sync`
@@ -421,7 +442,7 @@ verify_imports() {
   # PROD note: verify with the VENV python from a NEUTRAL dir (cd /). `uv run`
   # would re-sync the project editable and (a) shadow the just-built wheel and
   # (b) undo the non-editable install. cd / avoids the cwd-source shadow too.
-  local d mod subdir b proj_name fails=0
+  local d mod subdir b proj_name entry fails=0
   log_info "Verifying imports before restart (fail-closed)…"
   for d in "${SUCCESS_LIST[@]}"; do
     # Skip non-production packages (deprecated/, scaffolding/, hello_world/) —
@@ -454,14 +475,30 @@ verify_imports() {
       # from a NEUTRAL dir. `uv run` would re-sync the project editable and
       # (a) shadow the just-built wheel and (b) undo the non-editable install.
       local _py; _py="$(detect_python_bin "$d")"
-      if [ -n "$_py" ] && (cd / && "$_py" -c "import ${mod}" >>"$LOG_FILE" 2>&1); then
+      if [ -n "$_py" ] && (cd / && "$_py" -P -c "import ${mod}" >>"$LOG_FILE" 2>&1); then
         log_info "verify OK: ${mod} (built wheel)"
       else
         log_error "verify FAILED: cannot import '${mod}' (built wheel) in ${d}"
         fails=$((fails+1))
       fi
+      for entry in $(console_script_modules_in_use "$d"); do
+        if [ -n "$_py" ] && (cd / && "$_py" -P -c "import ${entry}" >>"$LOG_FILE" 2>&1); then
+          log_info "verify OK: ${entry} (console script, ohne Checkout)"
+        else
+          log_error "verify FAILED: cannot import '${entry}' — console script of ${d}, started without the checkout"
+          fails=$((fails+1))
+        fi
+      done
     elif (cd "$d" && uv run python -c "import ${mod}" >>"$LOG_FILE" 2>&1); then
       log_info "verify OK: ${mod}"
+      for entry in $(console_script_modules_in_use "$d"); do
+        if (cd "$d" && uv run python -P -c "import ${entry}" >>"$LOG_FILE" 2>&1); then
+          log_info "verify OK: ${entry} (console script)"
+        else
+          log_error "verify FAILED: cannot import '${entry}' — console script of ${d}"
+          fails=$((fails+1))
+        fi
+      done
     else
       log_error "verify FAILED: cannot import '${mod}' in ${d}"
       fails=$((fails+1))
