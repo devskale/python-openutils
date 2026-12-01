@@ -800,7 +800,9 @@ def decide(
     bearer). ``model`` ist explizit (ModelRef-Form ``"hab@LiquidAI/d1-2B"``):
     Decision-Modelle sind keine Chat-Defaults, Backups gibt es bewusst keine
     (das Model IST der Spezialist) — transiente Fehler (429/5xx/network)
-    retryen nach der resolved RetryPolicy inkl. Retry-After.
+    retryen nach der resolved RetryPolicy inkl. Retry-After; permanente Fehler
+    (PERMANENT_ERRORS: not_found, auth_error, bad_request) scheitern nach EINEM
+    Versuch — kein Backoff, wie call_llm.
 
     Raises LLMChainExhausted bei Erschöpfung (fo-t7-Konvention).
     Returns das ``answers``-Dict, z.B. ``{"garbling": {"type": "choice",
@@ -831,6 +833,8 @@ def decide(
         except Exception as exc:
             err = exc
         kind = classify_error(err)
+        if kind in PERMANENT_ERRORS:
+            break
         ra = _extract_retry_after(err) if kind == "rate_limited" else None
         if kind == "rate_limited":
             # Decision-Takt: gemeinsamer, progressiver Cooldown für alle Threads und Prozesse der Box

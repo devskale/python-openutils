@@ -1,0 +1,10 @@
+{
+  "_doc": "outcome = answers | LLMChainExhausted; posts = Anzahl der Transport-Versuche; sleeps = alle Wartezeiten des Aufrufs in Reihenfolge; cooldowns = vom Aufruf gesetzte gemeinsame Cooldown-Dauer je 429.",
+  "ok": {"outcome": "answers", "posts": 1, "sleeps": [], "cooldowns": []},
+  "404-not-found": {"outcome": "LLMChainExhausted", "posts": 1, "sleeps": [], "cooldowns": []},
+  "401-unauthorized": {"outcome": "LLMChainExhausted", "posts": 1, "sleeps": [], "cooldowns": []},
+  "400-bad-request": {"outcome": "LLMChainExhausted", "posts": 1, "sleeps": [], "cooldowns": []},
+  "404-kein-zweiter-versuch-trotz-erfolgreichem-drehbuch": {"outcome": "LLMChainExhausted", "posts": 1, "sleeps": [], "cooldowns": []},
+  "503-transient-behaelt-versuche": {"outcome": "LLMChainExhausted", "posts": 3, "sleeps": [4.0, 8.0], "cooldowns": []},
+  "503-dann-ok": {"outcome": "answers", "posts": 2, "sleeps": [4.0], "cooldowns": []}
+}

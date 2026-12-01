@@ -1,0 +1,22 @@
+{
+  "_doc": [
+    "decide() bei permanenten Fehlern (tests/test_decide_permanent.py): not_found, auth_error und bad_request",
+    "hängen am Modell, Pin oder Schlüssel — ein zweiter Versuch Sekunden später ändert nichts daran.",
+    "Der Aufruf scheitert nach EINEM Transport-Versuch: kein Backoff, kein Cooldown (Vorfall 2026-12-01:",
+    "paged-dispatch auf der dgx lief 10 Tage in den 300-s-Timeout — jede Grauzonen-Seite kostete 12 s",
+    "aus 4 s + 8 s Backoff auf einen 404, weil das Gate den Fehler als „unavailable“ fail-open nahm).",
+    "Die Klasse transienter Fehler (5xx) behält ihre Versuche — die Grenze ist der Beweis.",
+    "post = Reihenfolge der Transport-Antworten: ok | <HTTP-Status>. Ist die Liste kürzer als die Versuche,",
+    "wiederholt sich der letzte Eintrag.",
+    "Erwartungen: tests/gold/decide_permanent.json. Run: uv run --with pytest python -m pytest tests/test_decide_permanent.py"
+  ],
+  "cases": [
+    {"id": "ok", "post": ["ok"]},
+    {"id": "404-not-found", "post": ["404"]},
+    {"id": "401-unauthorized", "post": ["401"]},
+    {"id": "400-bad-request", "post": ["400"]},
+    {"id": "404-kein-zweiter-versuch-trotz-erfolgreichem-drehbuch", "post": ["404", "ok"]},
+    {"id": "503-transient-behaelt-versuche", "post": ["503", "503", "503"]},
+    {"id": "503-dann-ok", "post": ["503", "ok"]}
+  ]
+}
