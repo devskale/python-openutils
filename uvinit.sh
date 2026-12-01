@@ -172,10 +172,15 @@ require_uv() {
 
 discover_projects() {
   local root="$1" results=() dirs=() unique=() seen=""
+  # playground/ ist Versuchsboden (z. B. ein ausgecheckter Paddle-Build mit
+  # fremden pyproject.toml/setup.py) und kein Paket. Ohne die Ausnahme nahm uvinit
+  # drei Drittanbieter-Ordner als Projekt, verify_imports meldete 3 ERR — fail-closed
+  # blockierte den Neustart der ganzen Box (dgx, 01.12.2026).
   while IFS= read -r -d '' f; do
     results+=("$f")
   done < <(find "$root" -type f \( -name "pyproject.toml" -o -name "setup.py" \) \
-    -not -path "*/.venv/*" -not -path "*/venv/*" -not -path "*/site-packages/*" -not -path "*/node_modules/*" -not -path "*/scaffolding/*" -print0)
+    -not -path "*/.venv/*" -not -path "*/venv/*" -not -path "*/site-packages/*" -not -path "*/node_modules/*" -not -path "*/scaffolding/*" \
+    -not -path "*/playground/*" -print0)
   for f in "${results[@]}"; do
     dirs+=("$(dirname "$f")")
   done
@@ -421,8 +426,9 @@ verify_imports() {
   for d in "${SUCCESS_LIST[@]}"; do
     # Skip non-production packages (deprecated/, scaffolding/, hello_world/) —
     # they sync but back no service, so a broken import there must not block a
-    # deploy of the packages that actually run.
-    case "$d" in */deprecated/*|*/scaffolding/*|*/hello_world/*) continue ;; esac
+    # deploy of the packages that actually run. playground/ wird gar nicht erst
+    # entdeckt (s. discover_projects); die Zeile hier hält beide Listen gleich.
+    case "$d" in */deprecated/*|*/scaffolding/*|*/hello_world/*|*/playground/*) continue ;; esac
     # Workspace root (pyproject has packages = []): backs no service — its
     # children are verified individually. `common/` is a source-only shared
     # module (imported via cwd by services), NOT a built-wheel module, so
