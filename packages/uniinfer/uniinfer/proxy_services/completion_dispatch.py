@@ -24,6 +24,7 @@ from uniinfer.errors import (
     ProviderError,
     RateLimitError,
     UniInferError,
+    format_wait,
 )
 from uniinfer.proxy_services.key_usage import get_key_usage
 from uniinfer.proxy_services.stats import get_stats
@@ -163,6 +164,8 @@ def error_to_http_exception(
     if isinstance(e, RateLimitError):
         detail = f"{e} | Response: {e.response_body}" if e.response_body else str(e)
         _ra = getattr(e, "retry_after", None)
+        if _ra:
+            detail = f"{detail} (wait ~{format_wait(_ra)})"
         if meter:
             meter(getattr(e, "status_code", 429) or 429, None, None)
         return HTTPException(

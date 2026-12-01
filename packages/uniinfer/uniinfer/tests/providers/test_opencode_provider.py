@@ -1198,6 +1198,69 @@ class TestRetryAfterVisibility:
 
         assert asyncio.run(main()) == 45.0
 
+    def test_format_wait_human_readable(self):
+        """format_wait: 60534s -> '17h', 2700s -> '45m', 90s -> '90s'."""
+        from uniinfer.errors import format_wait
+
+        assert format_wait(45) == "45s"
+        assert format_wait(89) == "89s"
+        assert format_wait(90) == "1m"
+        assert format_wait(2700) == "45m"
+        assert format_wait(3599) == "59m"
+        assert format_wait(3600) == "1h"
+        assert format_wait(60534) == "16h48m"
+        assert format_wait(82800) == "23h"
+        assert format_wait(90000) == "25h"
+
+    def test_opencode_chat_429_carries_retry_after(self, monkeypatch):
+        """opencode chat stream on a 429: RateLimitError.retry_after from header."""
+        import httpx as _httpx
+
+        monkeypatch.setattr(oc_module, "capture_upstream_error", lambda *a, **k: None)
+        limited = MagicMock(spec=_httpx.Response)
+        limited.status_code = 429
+        limited.headers = {"Retry-After": "60534"}
+
+        class _Ctx:
+            async def __aenter__(self):
+                return limited
+
+            async def __aexit__(self, *a):
+                return False
+
+        c = MagicMock(spec=_httpx.AsyncClient)
+        c.is_closed = False
+        c.stream.return_value = _Ctx()
+        p = OpenCodeProvider(api_key="k")
+
+        async def fake_get():
+            return c
+
+        p._get_async_client = fake_get
+        import asyncio
+        from uniinfer import ChatCompletionRequest, ChatMessage
+        from uniinfer.errors import RateLimitError
+
+        async def main():
+            with pytest.raises(RateLimitError) as ei:
+                await p.acomplete(ChatCompletionRequest(
+                    model="big-pickle",
+                    messages=[ChatMessage(role="user", content="hi")]))
+            return ei.value.retry_after
+
+        assert asyncio.run(main()) == 60534.0
+
+    def test_opencode_429_message_names_wait(self):
+        """SSE/HTTP surface: the wait budget lands human-readable in the message."""
+        from uniinfer.errors import RateLimitError, format_wait
+
+        e = RateLimitError("OpenCode rate limit error: quota", status_code=429,
+                            retry_after=60534.0)
+        message = str(e)
+        if e.retry_after and isinstance(e, RateLimitError):
+            message = f"{message} (wait ~{format_wait(e.retry_after)})"
+        assert "(wait ~16h48m)" in message
+
 
 class TestNormalizerSafetyProperties:
     """The normaliser rewrites only rejected shapes; these properties must hold

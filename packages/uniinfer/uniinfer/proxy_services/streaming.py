@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any, AsyncGenerator
 
-from uniinfer.errors import ProviderError, RateLimitError, UniInferError
+from uniinfer.errors import ProviderError, RateLimitError, UniInferError, format_wait
 from uniinfer.proxy_schemas.chat import (
     ChoiceDelta,
     StreamingChatCompletionChunk,
@@ -634,7 +634,7 @@ async def astream_response_generator(
             # carries it, and the message names the wait in plain text.
             _retry_after = getattr(e, "retry_after", None)
             if _retry_after and isinstance(e, RateLimitError):
-                message = f"{message} (wait ~{int(_retry_after)}s)"
+                message = f"{message} (wait ~{format_wait(_retry_after)})"
             error_chunk = {
                 "error": {
                     "message": message,

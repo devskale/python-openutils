@@ -51,7 +51,7 @@ import requests
 from ..core import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ModelInfo
 from ..errors import UniInferError, map_provider_error
 from ..logging_utils import audit_stream_open, capture_upstream_error
-from .openai_compatible import OpenAICompatibleChatProvider
+from .openai_compatible import OpenAICompatibleChatProvider, parse_retry_after
 
 _TOOLS_PATH = Path(__file__).resolve().parent / "opencode_agent_tools.json"
 _B62 = string.digits + string.ascii_uppercase + string.ascii_lowercase
@@ -388,6 +388,7 @@ class OpenCodeProvider(OpenAICompatibleChatProvider):
                         Exception(f"{self._error_name()} API error: {response.status_code} - {error_text}"),
                         status_code=response.status_code,
                         response_body=error_text,
+                        retry_after=parse_retry_after(response.headers) if response.status_code == 429 else None,
                     )
                 from uniinfer.sse import DONE, sse_events_aiter
 
@@ -496,6 +497,7 @@ class OpenCodeProvider(OpenAICompatibleChatProvider):
                     Exception(f"{self._error_name()} API error: {response.status_code} - {response.text}"),
                     status_code=response.status_code,
                     response_body=response.text,
+                    retry_after=parse_retry_after(response.headers) if response.status_code == 429 else None,
                 )
             data = response.json()
             usage_raw = data.get("usage") or {}
@@ -648,6 +650,7 @@ class OpenCodeProvider(OpenAICompatibleChatProvider):
                     Exception(f"{self._error_name()} API error: {response.status_code} - {error_text}"),
                     status_code=response.status_code,
                     response_body=error_text,
+                    retry_after=parse_retry_after(response.headers) if response.status_code == 429 else None,
                 )
             from uniinfer.sse import DONE, sse_events_aiter
 

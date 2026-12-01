@@ -49,6 +49,22 @@ class InvalidRequestError(ProviderError):
     pass
 
 
+def format_wait(seconds: float) -> str:
+    """Human-readable wait for a retry_after budget ("90s", "45m", "17h").
+
+    Used in error messages where a bare second count ("60534s") is unreadable.
+    """
+    seconds = max(1, int(seconds))
+    if seconds < 90:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 129600:
+        hours, rem = divmod(seconds, 3600)
+        return f"{hours}h" if rem < 1800 else f"{hours}h{rem // 60}m"
+    return f"{seconds / 3600:.0f}h"
+
+
 def map_provider_error(provider_name: str, original_error: Exception, status_code: Optional[int] = None, response_body: Optional[str] = None, retry_after: Optional[float] = None) -> ProviderError:
     """
     Map a provider-specific error to a UniInfer error.
