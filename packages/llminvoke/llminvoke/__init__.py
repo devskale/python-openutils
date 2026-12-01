@@ -1170,6 +1170,7 @@ def stream_llm(
     max_attempts: int | None = None,
     env_prefix: str | None = None,
     include_reasoning: bool = False,
+    replay_on_error: bool = False,
     **request_kwargs,
 ) -> Iterator[str]:
     """Streaming invocation. Yields chunk texts as they arrive.
@@ -1177,6 +1178,14 @@ def stream_llm(
     Before the first token: behaves like ``call_llm`` — transient errors retry
     with backoff, then escalate to backup (Q20). Once the first token flows,
     the stream runs to completion with no retry/backup (cannot un-stream).
+
+    replay_on_error: True → gepuffert statt live: der Strom wird erst
+        durchgesammelt; ein Abbruch NACH dem ersten Token (Stall — der TU-Provider
+        meldet „stream stalled after N chunks“) verwirft den Puffer und das nächste
+        Glied beginnt ganz von vorn. Für strukturierte Extraktion, wo eine
+        abgeschnittene Antwort schlimmer ist als eine späte (2026-12-01: DeepSeek
+        stallte wiederholt mitten in langen Antworten). Scheitern alle Glieder
+        mitten drin → ``LLMChainExhausted`` (laut), nie eine stille Teil-Antwort.
 
     Args: same resolution shape as ``call_llm`` (minus ``fail_fast``).
         include_reasoning: True → liefert ``StreamPiece``-Stücke (str-Subclass
@@ -1206,7 +1215,6 @@ def stream_llm(
             )
             continue  # next backup
 
-        # first token obtained — drain the rest, no backup (Q20)
         def _emit(chunk):
             if include_reasoning:
                 for kind, text in _chunk_events(chunk):
@@ -1217,6 +1225,23 @@ def stream_llm(
             if isinstance(content, str) and content:
                 yield content
 
+        if replay_on_error:
+            # Gepuffert: erst wenn EIN Glied fehlerfrei durchgelaufen ist, fließt der Text.
+            parts: list = list(_emit(first))
+            try:
+                for chunk in stream:
+                    parts.extend(_emit(chunk))
+            except Exception as exc:
+                emit_alarm(
+                    "alarm", ref.provider, ref.model,
+                    classify_error(exc), str(exc) + " (mid-stream, Replay → nächstes Glied)",
+                    package=pkg, client=cli,
+                )
+                continue  # Puffer verwerfen, nächstes Glied von vorn
+            yield from parts
+            return
+
+        # first token obtained — drain the rest, no backup (Q20)
         yield from _emit(first)
         try:
             for chunk in stream:
@@ -1228,6 +1253,12 @@ def stream_llm(
                 package=pkg, client=cli,
             )
         return  # done — even if mid-stream errored, we don't backup
+
+    if replay_on_error:
+        raise LLMChainExhausted(
+            f"LLM chain exhausted ({len(cfg.chain)} model(s)) — "
+            "stream interrupted after the first token on every model"
+        )
 
 
 def assemble_tool_call_deltas(frags: list) -> list[dict]:
