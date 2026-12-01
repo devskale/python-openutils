@@ -36,6 +36,11 @@ done
 if [ -n "$REPOS_LIB" ]; then
   MACHINE="$(REPOS_YAML="$REPOS_YAML_PATH" "$REPOS_LIB" machine 2>/dev/null)"
 fi
+# Launch-Vertrag der Console-Scripts (verify_imports): die Logik liegt im Metarepo-Modul —
+# fehlt es (Standalone-Checkout ohne Metarepo), warnt verify_imports und prüft nur
+# die Toplevel-Module.
+UVINIT_VERIFY=""
+[ -n "$REPOS_LIB" ] && [ -f "$(dirname "$REPOS_LIB")/uvinit_verify.py" ] && UVINIT_VERIFY="$(dirname "$REPOS_LIB")/uvinit_verify.py"
 [ -n "$MACHINE" ] || MACHINE="$(hostname -s 2>/dev/null)"   # last-resort fallback
 SUCCESS_COUNT=0
 FAIL_COUNT=0
@@ -416,20 +421,9 @@ summary() {
 # template). Those run from site-packages, without the checkout on sys.path —
 # so their import must work from a neutral directory.
 console_script_modules_in_use() {  # $1 = package dir → prints one "pkg.mod" per used entry
-  local dir="$1" line name target mod
-  [ -f "$dir/pyproject.toml" ] || return 0
-  sed -n '/^\[project\.scripts\]/,/^\[/{/^[[:space:]]*[A-Za-z0-9_.-]*[[:space:]]*=/p}' "$dir/pyproject.toml" \
-  | while IFS= read -r line; do
-    name="$(printf '%s' "${line%%=*}" | tr -d '[:space:]')"
-    target="${line#*=}"
-    target="$(printf '%s' "$target" | tr -d '[:space:]"')"
-    mod="${target%%:*}"
-    [ -n "$mod" ] || continue
-    if grep -qE "bin/${name}([[:space:]\"']|$)" "$ROOT_DIR"/packages/*/*.service.in "$ROOT_DIR"/packages/*/*/*.service.in \
-         "$ROOT_DIR"/packages/*/subprocess_config.yaml "$ROOT_DIR"/packages/*/*/subprocess_config.yaml 2>/dev/null; then
-      printf '%s\n' "$mod"
-    fi
-  done
+  # Logik im Modul (tomllib + yaml + shlex — kein sed, BSD ≠ GNU): scripts/lib/uvinit_verify.py
+  [ -n "$UVINIT_VERIFY" ] || return 0
+  python3 "$UVINIT_VERIFY" modules-in-use "$1" --root "$ROOT_DIR"
 }
 
 verify_imports() {
@@ -444,6 +438,7 @@ verify_imports() {
   # (b) undo the non-editable install. cd / avoids the cwd-source shadow too.
   local d mod subdir b proj_name entry fails=0
   log_info "Verifying imports before restart (fail-closed)…"
+  [ -n "$UVINIT_VERIFY" ] || log_warn "scripts/lib/uvinit_verify.py nicht gefunden (kein Metarepo-Layout?) — Entry-Module der Console-Scripts werden NICHT geprüft"
   for d in "${SUCCESS_LIST[@]}"; do
     # Skip non-production packages (deprecated/, scaffolding/, hello_world/) —
     # they sync but back no service, so a broken import there must not block a
