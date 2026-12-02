@@ -1154,6 +1154,113 @@ def _start_stream(
     raise err
 
 
+def _member_events(
+    first,
+    stream,
+    ref: ModelRef,
+    *,
+    replay: bool,
+    package: str | None,
+    client: str | None,
+    state: dict,
+):
+    """Events of ONE chain member (first chunk + rest) — the single place a stream is read.
+
+    Tool-call fragments are collected and delivered as ONE terminal
+    ``("tool_calls", …)`` event. An error mid-stream raises the alarm and ends this
+    member; ``state["clean"]`` tells the core whether it ran to completion.
+    """
+    tc_frags: list = []
+
+    def _of_chunk(chunk):
+        for kind, payload in _chunk_events(chunk):
+            if kind == "tool_calls_delta":
+                tc_frags.extend(payload)
+                continue
+            yield (kind, payload)
+
+    yield from _of_chunk(first)
+    try:
+        for chunk in stream:
+            yield from _of_chunk(chunk)
+    except Exception as exc:
+        state["clean"] = False
+        emit_alarm(
+            "alarm", ref.provider, ref.model,
+            classify_error(exc),
+            str(exc) + (" (mid-stream, Replay → nächstes Glied)" if replay else " (mid-stream)"),
+            package=package, client=client,
+        )
+    if tc_frags:
+        yield ("tool_calls", assemble_tool_call_deltas(tc_frags))
+
+
+def _stream_chain(
+    cfg: ResolvedConfig,
+    msgs: list[ChatMessage],
+    request_kwargs: dict,
+    *,
+    replay: bool,
+    package: str | None,
+    client: str | None,
+):
+    """THE streaming core: one chain walk for every streaming front.
+
+    Before the first token: behaves like ``call_llm`` — transient errors retry
+    with backoff, then escalate to backup (Q20). Once the first token flows,
+    the stream runs to completion with no retry/backup (cannot un-stream) —
+    unless ``replay``: then each member's events are buffered and only a member
+    that ran clean is yielded; a member stalling mid-stream is discarded and the
+    next one starts over. Raises ``LLMChainExhausted`` if every member failed.
+    """
+    # task/profile request_kwargs (temperature-Profile, nothink-Flags,
+    # chat_template_kwargs …) MIT den per-call kwargs mergen — an DIESER einen
+    # Stelle. 2026-08 stand das nur in iter_llm_events; stream_llm verlor die
+    # Task-Parameter still (TU-Hänger 2026-12-02: enable_thinking kam nie an).
+    merged_kwargs = {**cfg.request_kwargs, **request_kwargs}
+
+    for ref in cfg.chain:
+        try:
+            stream, first = _start_stream(ref, cfg, msgs, merged_kwargs)
+        except Exception as exc:
+            emit_alarm(
+                "alarm", ref.provider, ref.model,
+                classify_error(exc), str(exc),
+                package=package, client=client,
+            )
+            continue  # next backup
+
+        state = {"clean": True}
+        events = _member_events(first, stream, ref, replay=replay, package=package, client=client, state=state)
+        if not replay:
+            # first token obtained — drain the rest, no backup (Q20)
+            yield from events
+            return  # done — even if mid-stream errored, we don't backup
+
+        # Gepuffert: erst wenn EIN Glied fehlerfrei durchgelaufen ist, fließt der Strom.
+        parts = list(events)
+        if state["clean"]:
+            yield from parts
+            return
+        # Puffer verwerfen, nächstes Glied von vorn
+
+    if replay:
+        raise LLMChainExhausted(
+            f"LLM chain exhausted ({len(cfg.chain)} model(s)) — "
+            "stream interrupted after the first token on every model"
+        )
+
+
+def _stream_text(events, *, include_reasoning: bool):
+    """The text front: events → pieces. Only content is text — plus the thinking
+    on request. ``finish``, ``usage`` and tool calls are events, never text."""
+    for kind, payload in events:
+        if kind == "content":
+            yield StreamPiece(payload, "content") if include_reasoning else payload
+        elif include_reasoning and kind == "reasoning":
+            yield StreamPiece(payload, "reasoning")
+
+
 def stream_llm(
     prompt: str | None = None,
     *,
@@ -1191,8 +1298,10 @@ def stream_llm(
         include_reasoning: True → liefert ``StreamPiece``-Stücke (str-Subclass
             mit ``.kind`` ∈ {"reasoning", "content"}) statt nur Content-Text —
             die Denkphase wird live sichtbar, der str-Contract bleibt intakt.
-            Reasoning+usage als Events: ``iter_llm_events``.
     Yields: str chunk texts (StreamPiece bei include_reasoning=True).
+        Alles weitere — ``finish``, ``usage``, Werkzeug-Aufrufe, Denken als
+        Ereignisse: ``iter_llm_events``. Beide laufen über denselben Kern
+        (:func:`_stream_chain`): gleiche Kette, gleiche Task-Parameter.
     """
     cfg = _resolve_call_config(
         config=config, package=package, client=client, task=task,
@@ -1201,64 +1310,15 @@ def stream_llm(
         max_attempts=max_attempts, env_prefix=env_prefix,
     )
     msgs = _build_messages(prompt, messages, system_prompt)
-    pkg = package or _package_from_env()
-    cli = client or os.environ.get("KONTEXT_CLIENT", "").strip() or None
-
-    for ref in cfg.chain:
-        try:
-            stream, first = _start_stream(ref, cfg, msgs, request_kwargs)
-        except Exception as exc:
-            emit_alarm(
-                "alarm", ref.provider, ref.model,
-                classify_error(exc), str(exc),
-                package=pkg, client=cli,
-            )
-            continue  # next backup
-
-        def _emit(chunk):
-            if include_reasoning:
-                for kind, text in _chunk_events(chunk):
-                    if kind != "usage":
-                        yield StreamPiece(text, kind)
-                return
-            content = getattr(getattr(chunk, "message", None), "content", None)
-            if isinstance(content, str) and content:
-                yield content
-
-        if replay_on_error:
-            # Gepuffert: erst wenn EIN Glied fehlerfrei durchgelaufen ist, fließt der Text.
-            parts: list = list(_emit(first))
-            try:
-                for chunk in stream:
-                    parts.extend(_emit(chunk))
-            except Exception as exc:
-                emit_alarm(
-                    "alarm", ref.provider, ref.model,
-                    classify_error(exc), str(exc) + " (mid-stream, Replay → nächstes Glied)",
-                    package=pkg, client=cli,
-                )
-                continue  # Puffer verwerfen, nächstes Glied von vorn
-            yield from parts
-            return
-
-        # first token obtained — drain the rest, no backup (Q20)
-        yield from _emit(first)
-        try:
-            for chunk in stream:
-                yield from _emit(chunk)
-        except Exception as exc:
-            emit_alarm(
-                "alarm", ref.provider, ref.model,
-                classify_error(exc), str(exc) + " (mid-stream)",
-                package=pkg, client=cli,
-            )
-        return  # done — even if mid-stream errored, we don't backup
-
-    if replay_on_error:
-        raise LLMChainExhausted(
-            f"LLM chain exhausted ({len(cfg.chain)} model(s)) — "
-            "stream interrupted after the first token on every model"
-        )
+    yield from _stream_text(
+        _stream_chain(
+            cfg, msgs, request_kwargs,
+            replay=replay_on_error,
+            package=package or _package_from_env(),
+            client=client or os.environ.get("KONTEXT_CLIENT", "").strip() or None,
+        ),
+        include_reasoning=include_reasoning,
+    )
 
 
 def assemble_tool_call_deltas(frags: list) -> list[dict]:
@@ -1354,12 +1414,13 @@ def iter_llm_events(
     **request_kwargs,
 ):
     """Streaming invocation yielding ``(kind, text)`` events — ``('reasoning', …)`` (the
-    thinking) + ``('content', …)`` (the answer).
+    thinking) + ``('content', …)`` (the answer), ``('finish', …)``, ``('usage', …)`` and,
+    for tool-call streams, ONE terminal ``('tool_calls', […])`` with the assembled calls.
 
     Same resolution + retry/backup as ``call_llm`` / ``stream_llm``; once the first
     token flows, the stream runs to completion with no retry/backup (cannot un-stream).
-    Use this (not ``stream_llm``) when you want to surface the model's **thinking**
-    live (e.g. a streaming audit/Begründung).
+    Use this (not ``stream_llm``) when you want every event — live **thinking**
+    (e.g. a streaming audit/Begründung), usage, finish reason, tool calls.
     """
     cfg = _resolve_call_config(
         config=config, package=package, client=client, task=task,
@@ -1368,51 +1429,12 @@ def iter_llm_events(
         max_attempts=max_attempts, env_prefix=env_prefix,
     )
     msgs = _build_messages(prompt, messages, system_prompt)
-    pkg = package or _package_from_env()
-    cli = client or os.environ.get("KONTEXT_CLIENT", "").strip() or None
-
-    # task/profile request_kwargs (temperature-Profile, nothink-Flags,
-    # chat_template_kwargs …) MIT den per-call kwargs mergen — sonst verliert
-    # der Stream die halbe Konfiguration (Bug: thinking-Events verschwanden,
-    # weil enable_thinking-Overrides nie ankamen).
-    merged_kwargs = {**cfg.request_kwargs, **request_kwargs}
-
-    for ref in cfg.chain:
-        try:
-            stream, first = _start_stream(ref, cfg, msgs, merged_kwargs)
-        except Exception as exc:
-            emit_alarm(
-                "alarm", ref.provider, ref.model,
-                classify_error(exc), str(exc),
-                package=pkg, client=cli,
-            )
-            continue  # next backup
-        # first token obtained — drain the rest, no backup (Q20)
-        _tc_frags: list = []
-        for kind, payload in _chunk_events(first):
-            if kind == "tool_calls_delta":
-                _tc_frags.extend(payload)
-                continue
-            yield (kind, payload)
-        try:
-            for chunk in stream:
-                for kind, payload in _chunk_events(chunk):
-                    if kind == "tool_calls_delta":
-                        _tc_frags.extend(payload)
-                        continue
-                    yield (kind, payload)
-        except Exception as exc:
-            emit_alarm(
-                "alarm", ref.provider, ref.model,
-                classify_error(exc), str(exc) + " (mid-stream)",
-                package=pkg, client=cli,
-            )
-        # Terminale Ereignisse NACH dem Stream: akkumulierte Tool-Calls als
-        # EIN Event (OpenAI-Shape-Dicts) — Streaming-Tool-Agenten (ReactAgent)
-        # konsumieren fertig montierte Calls statt Fragmente zu puddeln.
-        if _tc_frags:
-            yield ("tool_calls", assemble_tool_call_deltas(_tc_frags))
-        return  # done — even if mid-stream errored, we don't backup
+    yield from _stream_chain(
+        cfg, msgs, request_kwargs,
+        replay=False,
+        package=package or _package_from_env(),
+        client=client or os.environ.get("KONTEXT_CLIENT", "").strip() or None,
+    )
 
 
 # ════════════════════════════════════════════════════════════════════════
