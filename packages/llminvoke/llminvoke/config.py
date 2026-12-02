@@ -528,22 +528,122 @@ def resolve_model(
 # Permanent errors escalate to the next backup immediately (no retry).
 PERMANENT_ERRORS = frozenset({"auth_error", "context_window_exceeded", "not_found", "bad_request"})
 
+_CONTEXT_KEYWORDS = (
+    "context window",
+    "context_length_exceeded",
+    "token limit",
+    "max_tokens",
+    "too long",
+)
+
+_TIMEOUT_TYPE_NAMES = frozenset({
+    "apitimeouterror",
+    "timeoutexception",
+    "timeouterror",
+    "readtimeout",
+    "connecttimeout",
+    "writetimeout",
+    "pooltimeout",
+})
+
+_NETWORK_TYPE_NAMES = frozenset({
+    "apiconnectionerror",
+    "networkerror",
+    "connecterror",
+    "readerror",
+    "writeerror",
+    "remoteprotocolerror",
+    "proxyerror",
+    "connectionerror",
+})
+
+_STATUS_TO_KIND = {
+    401: "auth_error",
+    403: "auth_error",
+    404: "not_found",
+    408: "timeout",
+    413: "context_window_exceeded",
+    429: "rate_limited",
+}
+
+_EXCEPTION_NAME_TO_KIND = {
+    "authenticationerror": "auth_error",
+    "permissiondeniederror": "auth_error",
+    "notfounderror": "not_found",
+    "ratelimiterror": "rate_limited",
+    "internalservererror": "server_error",
+}
+
+
+def _has_context_keyword(text: str) -> bool:
+    return any(k in text for k in _CONTEXT_KEYWORDS)
+
+
+def _extract_status_code(exc: BaseException) -> int | None:
+    """Read HTTP status code from SDK / httpx / urllib exceptions."""
+    for attr in ("status_code", "status"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, int) and 100 <= val < 600:
+            return val
+    resp = getattr(exc, "response", None)
+    val = getattr(resp, "status_code", None)
+    if isinstance(val, int) and 100 <= val < 600:
+        return val
+    # urllib.error.HTTPError uses int .code; OpenAI APIError uses str .code
+    code = getattr(exc, "code", None)
+    if isinstance(code, int) and 100 <= code < 600:
+        return code
+    return None
+
+
+def _classify_typed_exception(exc: BaseException, text: str) -> str | None:
+    """Classify by structured status code or exception MRO before text heuristics."""
+    if getattr(exc, "code", None) == "context_length_exceeded":
+        return "context_window_exceeded"
+    status = _extract_status_code(exc)
+    if status is not None:
+        if status in _STATUS_TO_KIND:
+            return _STATUS_TO_KIND[status]
+        if status in (400, 422):
+            return "context_window_exceeded" if _has_context_keyword(text) else "bad_request"
+        if 500 <= status < 600:
+            return "server_error"
+    mro_names = {cls.__name__.lower() for cls in type(exc).__mro__}
+    if mro_names & _TIMEOUT_TYPE_NAMES:
+        return "timeout"
+    if mro_names & _NETWORK_TYPE_NAMES:
+        return "network_error"
+    for name, kind in _EXCEPTION_NAME_TO_KIND.items():
+        if name in mro_names:
+            return kind
+    if mro_names & {"badrequesterror", "unprocessableentityerror"}:
+        return "context_window_exceeded" if _has_context_keyword(text) else "bad_request"
+    return None
+
 
 def classify_error(error: BaseException) -> str:
     """Classify an exception into a short tag for retry decisions.
 
-    Inspects the message + class name + ``__cause__`` chain. Mirrors agentos'
+    Checks structured status codes and exception types first, falling back to
+    message substring matching for untyped errors. Mirrors agentos'
     ``circuit_breaker.classify_error`` taxonomy so the two tiers agree.
     """
-    parts: list[str] = []
+    chain: list[BaseException] = []
+    seen: set[int] = set()
     cause: BaseException | None = error
-    while cause is not None:
-        parts.append(str(cause).lower())
-        parts.append(type(cause).__name__.lower())
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        chain.append(cause)
         cause = cause.__cause__
-    combined = " ".join(parts)
 
-    if any(k in combined for k in ("context window", "token limit", "max_tokens", "too long")):
+    combined = " ".join(f"{str(c).lower()} {type(c).__name__.lower()}" for c in chain)
+
+    for c in chain:
+        typed = _classify_typed_exception(c, combined)
+        if typed is not None:
+            return typed
+
+    if _has_context_keyword(combined):
         return "context_window_exceeded"
     if any(k in combined for k in ("429", "rate limit", "too many requests")):
         return "rate_limited"

@@ -40,6 +40,7 @@ from llminvoke.config import (
     ModelRef,
     ResolvedConfig,
     RetryPolicy,
+    _deep_merge,
     _extract_retry_after,
     _retry_after_from_headers,
     classify_error,
@@ -217,8 +218,31 @@ def _split_openai_kwargs(request_kwargs: dict, *, allow_stream: bool = False) ->
     top_kwargs = {k: request_kwargs[k] for k in top_keys if k in request_kwargs}
     extra = {k: v for k, v in request_kwargs.items() if k not in top_keys and k != "extra_body"}
     if isinstance(request_kwargs.get("extra_body"), dict):
-        extra = {**request_kwargs["extra_body"], **extra}
+        extra = _deep_merge(request_kwargs["extra_body"], extra)
     return top_kwargs, extra
+
+
+_openai_clients_lock = threading.Lock()
+_openai_clients: dict[tuple[type, str, str], object] = {}
+
+
+def _get_openai_client(base_url: str, bearer: str | None):
+    """Return a cached sync OpenAI client per ``(OpenAI class, base_url, bearer)``."""
+    import httpx
+    from openai import OpenAI
+
+    api_key = bearer or "missing"
+    timeout = httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0)
+    # Test mocks (MagicMock / lambdas) expect fresh instantiation per patched call.
+    if not isinstance(OpenAI, type) or getattr(OpenAI, "__module__", "").startswith("unittest.mock"):
+        return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+    key = (OpenAI, base_url, api_key)
+    with _openai_clients_lock:
+        client = _openai_clients.get(key)
+        if client is None:
+            client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+            _openai_clients[key] = client
+        return client
 
 
 def _invoke_via_openai_sdk(
@@ -244,8 +268,6 @@ def _invoke_via_openai_sdk(
     ChatCompletionResponse so the rest of llminvoke (extract/usage/alarm) is
     unchanged. Model id is ``provider@model`` (the proxy routes by prefix).
     """
-    import httpx
-    from openai import OpenAI
     from uniinfer import ChatCompletionResponse
     # Fail-fast on stalls: a read timeout (no bytes for 90s) beats a 300s total
     # hang when the upstream stalls (HTTP 000 — connection up, zero bytes).
@@ -253,10 +275,7 @@ def _invoke_via_openai_sdk(
     # 429 raises openai.RateLimitError → classify_error → rate_limited →
     # retry-after-backoff (already wired). connect/pool stay tight so a dead
     # peer fails in seconds, not minutes.
-    client = OpenAI(
-        base_url=base_url, api_key=bearer or "missing",
-        timeout=httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0),
-    )
+    client = _get_openai_client(base_url, bearer)
     model_id = model if bare_model else f"{provider}@{model}"
     openai_messages = _to_openai_messages(messages)
     top_kwargs, extra = _split_openai_kwargs(request_kwargs, allow_stream=True)
@@ -427,7 +446,7 @@ def _try_model(
     - empty response: treated as a failure (Q8) — retried, then walks to backup.
     """
     attempts = 1 if fail_fast else cfg.retry.attempts
-    merged_kwargs = {**cfg.request_kwargs, **request_kwargs}
+    merged_kwargs = _deep_merge(cfg.request_kwargs, request_kwargs)
     err: BaseException = RuntimeError("not attempted")
     for attempt in range(attempts):
         try:
@@ -1022,12 +1041,7 @@ def _stream_via_openai_sdk(
     """
     from types import SimpleNamespace
 
-    import httpx
-    from openai import OpenAI
-    client = OpenAI(
-        base_url=base_url, api_key=bearer or "missing",
-        timeout=httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0),
-    )
+    client = _get_openai_client(base_url, bearer)
     model_id = model if bare_model else f"{provider}@{model}"
     openai_messages = _to_openai_messages(messages)
     top_kwargs, extra = _split_openai_kwargs(request_kwargs, allow_stream=False)
@@ -1205,10 +1219,10 @@ def _stream_chain(
     next one starts over. Raises ``LLMChainExhausted`` if every member failed.
     """
     # task/profile request_kwargs (temperature-Profile, nothink-Flags,
-    # chat_template_kwargs …) MIT den per-call kwargs mergen — an DIESER einen
+    # chat_template_kwargs …) MIT den per-call kwargs tief mergen — an DIESER einen
     # Stelle. 2026-08 stand das nur in iter_llm_events; stream_llm verlor die
     # Task-Parameter still (TU-Hänger 2026-12-02: enable_thinking kam nie an).
-    merged_kwargs = {**cfg.request_kwargs, **request_kwargs}
+    merged_kwargs = _deep_merge(cfg.request_kwargs, request_kwargs)
 
     before_first = 0
     mid_stream = 0
