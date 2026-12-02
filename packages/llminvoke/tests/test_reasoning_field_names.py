@@ -131,3 +131,10 @@ def test_ohne_strom_behaelt_reasoning_content():
             request_kwargs={},
         )
     assert resp.thinking == "alt"
+
+
+def test_direkter_chunk_liest_message_reasoning():
+    """Direktpfad ohne SDK-Adapter: _chunk_has_payload und _chunk_events lesen message.reasoning."""
+    chunk = NS(message=NS(content=None, reasoning="direkt"), thinking=None, finish_reason=None, usage=None)
+    assert llminvoke._chunk_has_payload(chunk) is True
+    assert list(_chunk_events(chunk)) == [("reasoning", "direkt")]

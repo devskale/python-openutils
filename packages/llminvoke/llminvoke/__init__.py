@@ -22,6 +22,8 @@ import random
 import threading
 import time
 from dataclasses import replace
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 from typing import Iterator
 
 from credgoo import get_api_key
@@ -48,7 +50,11 @@ from llminvoke.config import (
     resolve_model,
 )
 
-__version__ = "0.3.0"
+# Single Source: pyproject ist die einzige Versionsquelle — hier nur lesen
+try:
+    __version__ = _pkg_version("llminvoke")
+except PackageNotFoundError:  # Quell-Checkout ohne Installation
+    __version__ = "0.0.0+source"
 
 __all__ = [
     # invocation
@@ -180,6 +186,41 @@ def _resolve_call_config(
 # invoke_llm — one-shot (the escape hatch; no retry, no backup)
 # ════════════════════════════════════════════════════════════════════════
 
+_TOP_LEVEL_REQUEST_KWARGS = ("tools", "tool_choice", "parallel_tool_calls", "response_format")
+
+
+def _to_openai_messages(messages: list[ChatMessage]) -> list[dict]:
+    """Convert ChatMessage objects (incl. tool fields) to OpenAI dicts; pass raw dicts verbatim."""
+    out: list[dict] = []
+    for m in messages:
+        if isinstance(m, dict):
+            out.append(m)
+            continue
+        d: dict = {"role": getattr(m, "role", None) or "user", "content": getattr(m, "content", None)}
+        if getattr(m, "tool_calls", None):
+            d["tool_calls"] = [
+                tc if isinstance(tc, dict) else (tc.model_dump() if hasattr(tc, "model_dump") else dict(tc))
+                for tc in m.tool_calls
+            ]
+        if getattr(m, "tool_call_id", None):
+            d["tool_call_id"] = m.tool_call_id
+        rd = getattr(m, "reasoning_details", None)
+        if rd:
+            d.setdefault("extra_fields", {})["reasoning_details"] = rd
+        out.append(d)
+    return out
+
+
+def _split_openai_kwargs(request_kwargs: dict, *, allow_stream: bool = False) -> tuple[dict, dict]:
+    """Separate top-level OpenAI parameters (tools, response_format, ...) from extra_body."""
+    top_keys = _TOP_LEVEL_REQUEST_KWARGS + (("stream",) if allow_stream else ())
+    top_kwargs = {k: request_kwargs[k] for k in top_keys if k in request_kwargs}
+    extra = {k: v for k, v in request_kwargs.items() if k not in top_keys and k != "extra_body"}
+    if isinstance(request_kwargs.get("extra_body"), dict):
+        extra = {**request_kwargs["extra_body"], **extra}
+    return top_kwargs, extra
+
+
 def _invoke_via_openai_sdk(
     *,
     base_url: str,
@@ -217,38 +258,8 @@ def _invoke_via_openai_sdk(
         timeout=httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0),
     )
     model_id = model if bare_model else f"{provider}@{model}"
-    def _to_openai_msg(m):
-        # Tool-fähige Konversation (2026-11-10, User: „immer über uniinfer"):
-        # rohe OpenAI-Shape-Dicts (assistant.tool_calls, tool-Rolle mit
-        # tool_call_id) VERBATIM durchreichen; ChatMessage-Objekte inklusive
-        # ihrer Tool-Felder konvertieren — vorher fielen tool_calls sowohl in
-        # der Anfrage als auch in der Antwort weg.
-        if isinstance(m, dict):
-            return m
-        d = {"role": getattr(m, "role", None) or "user", "content": getattr(m, "content", None)}
-        if getattr(m, "tool_calls", None):
-            d["tool_calls"] = [
-                tc if isinstance(tc, dict) else (tc.model_dump() if hasattr(tc, "model_dump") else dict(tc))
-                for tc in m.tool_calls
-            ]
-        if getattr(m, "tool_call_id", None):
-            d["tool_call_id"] = m.tool_call_id
-        rd = getattr(m, "reasoning_details", None)
-        if rd and isinstance(d, dict):
-            d.setdefault("extra_fields", {})["reasoning_details"] = rd
-        return d
-
-    openai_messages = [_to_openai_msg(m) for m in messages]
-    # vLLM extras (chat_template_kwargs.enable_thinking, …) ride in extra_body →
-    # merged into the top-level request JSON → forwarded by the proxy to vLLM.
-    # OpenAI-Request-Parameter, die TOP-LEVEL gehören (Tool-Calls!), von
-    # vLLM-Extras (extra_body) trennen — tools in extra_body ignoriert der
-    # Gateway still (Vorfall: ReactAgent-Rewiring).
-    _TOP_LEVEL = ("tools", "tool_choice", "parallel_tool_calls", "response_format", "stream")
-    top_kwargs = {k: request_kwargs[k] for k in _TOP_LEVEL if k in request_kwargs}
-    extra = {k: v for k, v in request_kwargs.items() if k not in _TOP_LEVEL and k != "extra_body"}
-    if isinstance(request_kwargs.get("extra_body"), dict):
-        extra = {**request_kwargs["extra_body"], **extra}
+    openai_messages = _to_openai_messages(messages)
+    top_kwargs, extra = _split_openai_kwargs(request_kwargs, allow_stream=True)
     resp = client.chat.completions.create(
         model=model_id,
         messages=openai_messages,
@@ -295,7 +306,11 @@ def _invoke_via_openai_sdk(
         usage=usage,
         raw_response=resp.model_dump() if hasattr(resp, "model_dump") else {},
         finish_reason=getattr(choice, "finish_reason", None),
-        thinking=getattr(msg, "reasoning_content", None) or getattr(msg, "reasoning", None),
+        thinking=(
+            getattr(msg, "reasoning_content", None)
+            or getattr(msg, "thinking", None)
+            or getattr(msg, "reasoning", None)
+        ),
     )
 
 
@@ -958,28 +973,28 @@ class StreamPiece(str):
         return obj
 
 
-def _chunk_has_payload(chunk) -> bool:
-    """Erster substanzieller Token? — derselbe Zwei-Stellen-Vertrag wie
-    :func:`_chunk_events`: reasoning kann an ``chunk.message.reasoning_content``
-    (manche Provider) ODER an ``chunk.thinking`` (uniinfer-Contract: TUProvider
-    legt reasoning dort ab) ankommen. Content an ``chunk.message.content``.
+def _chunk_reasoning(chunk) -> str | None:
+    """First non-empty reasoning string across provider field variants."""
+    msg = getattr(chunk, "message", None)
+    for val in (
+        getattr(msg, "reasoning_content", None),
+        getattr(chunk, "thinking", None),
+        getattr(msg, "reasoning", None),
+    ):
+        if isinstance(val, str) and val:
+            return val
+    return None
 
-    Vorfall „Hilti-Reeval-Synthese 5/5 first-token" (2026-10-06): _start_stream
-    prüfte nur message.content/message.reasoning_content — während der gesamten
-    Denkphase flossen reasoning-Chunks über ``chunk.thinking`` und wurden STILL
-    KONSUMIERT, ohne zurückzukehren. iter_llm_events lieferte dadurch kein
-    Ereignis, bis das Denken endete (gemessen am exakten Synthese-Prompt: erstes
-    reasoning am TU-Gateway nach 0.9s, erster content nach 46s) — jede
-    Erst-Event-Frist des Aufrufers (agentos: 20s) feuerte, obwohl Bytes
-    flossen, und die Denkphase ging als Ereignisse komplett verloren.
+
+def _chunk_has_payload(chunk) -> bool:
+    """Erster substanzieller Token? — derselbe Drei-Stellen-Vertrag wie
+    :func:`_chunk_events`: reasoning an ``chunk.message.reasoning_content``,
+    ``chunk.thinking`` oder ``chunk.message.reasoning``; Content an ``chunk.message.content``.
     """
     msg = getattr(chunk, "message", None)
     if isinstance(getattr(msg, "content", None), str) and msg.content:
         return True
-    r = getattr(msg, "reasoning_content", None)
-    if not (isinstance(r, str) and r):
-        r = getattr(chunk, "thinking", None)
-    return isinstance(r, str) and bool(r)
+    return _chunk_reasoning(chunk) is not None
 
 
 def _stream_via_openai_sdk(
@@ -1014,36 +1029,8 @@ def _stream_via_openai_sdk(
         timeout=httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0),
     )
     model_id = model if bare_model else f"{provider}@{model}"
-    def _to_openai_msg(m):
-        # Tool-fähige Konversation (2026-11-10, User: „immer über uniinfer"):
-        # rohe OpenAI-Shape-Dicts (assistant.tool_calls, tool-Rolle mit
-        # tool_call_id) VERBATIM durchreichen; ChatMessage-Objekte inklusive
-        # ihrer Tool-Felder konvertieren — vorher fielen tool_calls sowohl in
-        # der Anfrage als auch in der Antwort weg.
-        if isinstance(m, dict):
-            return m
-        d = {"role": getattr(m, "role", None) or "user", "content": getattr(m, "content", None)}
-        if getattr(m, "tool_calls", None):
-            d["tool_calls"] = [
-                tc if isinstance(tc, dict) else (tc.model_dump() if hasattr(tc, "model_dump") else dict(tc))
-                for tc in m.tool_calls
-            ]
-        if getattr(m, "tool_call_id", None):
-            d["tool_call_id"] = m.tool_call_id
-        rd = getattr(m, "reasoning_details", None)
-        if rd and isinstance(d, dict):
-            d.setdefault("extra_fields", {})["reasoning_details"] = rd
-        return d
-
-    openai_messages = [_to_openai_msg(m) for m in messages]
-    # Top-Level-OpenAI-Parameter (Tool-Calls!) NICHT in extra_body — derselbe
-    # Vertrag wie _invoke_via_openai_sdk (in extra_body ignoriert der Gateway
-    # tools still).
-    _TOP_LEVEL = ("tools", "tool_choice", "parallel_tool_calls", "response_format")
-    top_kwargs = {k: request_kwargs[k] for k in _TOP_LEVEL if k in request_kwargs}
-    extra = {k: v for k, v in request_kwargs.items() if k not in _TOP_LEVEL and k != "extra_body"}
-    if isinstance(request_kwargs.get("extra_body"), dict):
-        extra = {**request_kwargs["extra_body"], **extra}
+    openai_messages = _to_openai_messages(messages)
+    top_kwargs, extra = _split_openai_kwargs(request_kwargs, allow_stream=False)
     raw_stream = client.chat.completions.create(
         model=model_id,
         messages=openai_messages,
@@ -1380,10 +1367,8 @@ def _chunk_events(chunk):
     Beide pruefen, erster gewinnt.
     """
     msg = getattr(chunk, "message", None)
-    r = getattr(msg, "reasoning_content", None)
-    if not (isinstance(r, str) and r):
-        r = getattr(chunk, "thinking", None)
-    if isinstance(r, str) and r:
+    r = _chunk_reasoning(chunk)
+    if r:
         yield ("reasoning", r)
     c = getattr(msg, "content", None)
     if isinstance(c, str) and c:

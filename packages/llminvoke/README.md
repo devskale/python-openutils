@@ -30,9 +30,9 @@ text = call_llm("prompt", config=cfg)
 | `call_llm` | `str` | ✅ backoff | ✅ chain | **default** — most callers |
 | `call_llm_with_meta` | `(str, meta)` | ✅ backoff | ✅ chain | need to know WHICH model served |
 | `call_llm_with_usage` | `(str, usage)` | ✅ backoff | ✅ chain | token accounting |
-| `stream_llm` | `Iterator[str]` | before first token | before first token | streaming output |
+| `stream_llm` | `Iterator[str]` | before first token (or `replay_on_error`) | before first token (or `replay_on_error`) | streaming output (`include_reasoning=True` for `StreamPiece`) |
+| `iter_llm_events` | `Iterator[(kind, payload)]` | before first token | before first token | structured stream events (`reasoning`, `content`, `finish`, `usage`, `tool_calls`) |
 | `decide` | `{answers}` with probabilities | ✅ backoff (Retry-After) | ❌ (specialist by design) | **decisions/classification** — System-One models (LiquidAI d1 etc.), no token generation |
-| `invoke_llm` | raw response | ❌ | ❌ | escape hatch (tool-calling, custom loops) |
 | `invoke_llm` | raw response | ❌ | ❌ | escape hatch (tool-calling, custom loops) |
 | `create_provider` | `ChatProvider` | — | — | raw provider (tool-calling, custom loops) |
 
