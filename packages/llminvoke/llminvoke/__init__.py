@@ -1223,10 +1223,13 @@ def _stream_chain(
     # Task-Parameter still (TU-Hänger 2026-12-02: enable_thinking kam nie an).
     merged_kwargs = {**cfg.request_kwargs, **request_kwargs}
 
+    before_first = 0
+    mid_stream = 0
     for ref in cfg.chain:
         try:
             stream, first = _start_stream(ref, cfg, msgs, merged_kwargs)
         except Exception as exc:
+            before_first += 1
             emit_alarm(
                 "alarm", ref.provider, ref.model,
                 classify_error(exc), str(exc),
@@ -1246,13 +1249,17 @@ def _stream_chain(
         if state["clean"]:
             yield from parts
             return
+        mid_stream += 1
         # Puffer verwerfen, nächstes Glied von vorn
 
     if replay:
-        raise LLMChainExhausted(
-            f"LLM chain exhausted ({len(cfg.chain)} model(s)) — "
-            "stream interrupted after the first token on every model"
-        )
+        if mid_stream and not before_first:
+            reason = "stream interrupted after the first token on every model"
+        elif before_first and not mid_stream:
+            reason = "every model failed before the first token"
+        else:
+            reason = "every model failed (before first token or interrupted mid-stream)"
+        raise LLMChainExhausted(f"LLM chain exhausted ({len(cfg.chain)} model(s)) — {reason}")
 
 
 def _stream_text(events, *, include_reasoning: bool):

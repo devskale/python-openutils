@@ -237,9 +237,9 @@ packages:
       precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # AAB-Anforderungs-Extraktion (FAP gather) — 2026-10-30 (User): GLM 5.3
-      # 744B als Grossmodell für AAB-Reviews (offene Dokumente). temperature/
-      # nothink-Profile bleiben; bei Review-Qualität-Mangel thinking ON erwägen.
-      stepAabExtract: {temperature: 0.2, model: tu@glm-5.3-744b-experimental, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      # 744B als Grossmodell für AAB-Reviews (offene Dokumente).
+      # 2026-12-02: `enable_thinking: false` allein ignoriert TU-GLM (wie bei kriterien) → `reasoning_effort: low`.
+      stepAabExtract: {temperature: 0.2, model: tu@glm-5.3-744b-experimental, request_kwargs: {chat_template_kwargs: {enable_thinking: false, reasoning_effort: low}}}
       stepLoopFactsheet: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # Orchestrator per-doc assessment — nothink. The per-doc call is a
       # structured classification (does THIS doc cover the criterion?) not deep

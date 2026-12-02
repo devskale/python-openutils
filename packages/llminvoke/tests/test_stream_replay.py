@@ -83,3 +83,26 @@ def test_replay_erstes_glIED_ok_kein_zweites(monkeypatch, alarms):
 
     assert "".join(out) == "m1-first m1-0 m1-1 "
     assert calls == ["m1"], "ohne Fehler kein Rückgriff auf das Backup"
+
+
+def test_replay_alle_glieder_vor_erstem_token_gescheitert_meldet_kein_mid_stream(monkeypatch, alarms):
+    def fail(ref, c, msgs, kw):
+        raise RuntimeError(f"401 unauthorized on {ref.model}")
+
+    monkeypatch.setattr(llminvoke, "_start_stream", fail)
+
+    with pytest.raises(LLMChainExhausted, match="every model failed before the first token") as exc_info:
+        list(stream_llm(config=cfg(), messages=[{"role": "user", "content": "x"}], replay_on_error=True))
+    assert "after the first token" not in str(exc_info.value)
+
+
+def test_replay_gemischte_fehler_vor_und_nach_erstem_token(monkeypatch, alarms):
+    def start(ref, c, msgs, kw):
+        if ref.model == "m1":
+            return stall_stream("m1", 1, complete=False)
+        raise RuntimeError("empty_response: m2")
+
+    monkeypatch.setattr(llminvoke, "_start_stream", start)
+
+    with pytest.raises(LLMChainExhausted, match="before first token or interrupted mid-stream"):
+        list(stream_llm(config=cfg(), messages=[{"role": "user", "content": "x"}], replay_on_error=True))
