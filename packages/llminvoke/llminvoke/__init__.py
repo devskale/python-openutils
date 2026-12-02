@@ -295,7 +295,7 @@ def _invoke_via_openai_sdk(
         usage=usage,
         raw_response=resp.model_dump() if hasattr(resp, "model_dump") else {},
         finish_reason=getattr(choice, "finish_reason", None),
-        thinking=getattr(msg, "reasoning_content", None),
+        thinking=getattr(msg, "reasoning_content", None) or getattr(msg, "reasoning", None),
     )
 
 
@@ -1062,6 +1062,10 @@ def _stream_via_openai_sdk(
             reasoning = getattr(delta, "reasoning_content", None) if delta is not None else None
             if not reasoning and delta is not None:
                 reasoning = getattr(delta, "thinking", None)
+            if not reasoning and delta is not None:
+                # vLLM hat ``reasoning_content`` in ``reasoning`` umbenannt (Doku
+                # „Reasoning Outputs“: wer noch den alten Namen liest, liest still nichts).
+                reasoning = getattr(delta, "reasoning", None)
             # Tool-Call-DELTAS durchreichen (2026-11-10): OpenAI-Streaming
             # liefert tool_calls in Fragmenten ({index, id?, function:{name?,
             # arguments-part}}) — roh yielden, die Akkumulation gehört EINER
