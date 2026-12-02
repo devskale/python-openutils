@@ -199,11 +199,19 @@ packages:
         # 2026-11-02: nothink — GLM verbrannte completion-tokens im Reasoning
         # (content: None, reasoning_tokens gefüllt) → Extraktion leer/Fallback.
         # Kriterien-Extraktion ist strukturierte JSON-Arbeit (wie stepAabExtract).
+        # 2026-12-02 (User: „pin kriterien, ich bevorzuge glm“): GLM bleibt, das Denken
+        # schaltet `reasoning_effort: low` ab — `enable_thinking: false` allein ignoriert
+        # GLM (Aqueduct-Modelleseite § Reasoning). Gemessen direkt am Gateway: mit Denken
+        # 557–713 s für 1.568 Zeichen und kein Ergebnis für 13.457 Zeichen im 32k-Budget;
+        # mit low 12–18 s bzw. 65 s, 11 Kriterien. Qwen als Backup nimmt beide Schalter an.
+        # Bis heute kam kein Schalter an: stream_llm verlor die Task-Parameter (llminvoke
+        # 0.3.33 behebt das); der 2026-11-02-Eintrag galt nur für call_llm.
         model: tu@glm-5.3-744b-experimental
         max_tokens: 32768
         request_kwargs:
           chat_template_kwargs:
             enable_thinking: false
+            reasoning_effort: low
   agentos:
     # 2026-10-30 (User): Vergabedaten-Default — agentos verarbeitet Bieter-
     # Unterlagen; die Backup-Kette wird auf DSGVO-Provider gefiltert (nicht-
