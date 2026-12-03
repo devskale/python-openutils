@@ -1,0 +1,8 @@
+{
+ "_doc": "Per-model thinking-switch realities (SHIPPED, like provider_limits.json — update this file, not code). Reasoning families differ in which disable key their chat template reads (vLLM reasoning_outputs docs: Qwen3/Gemma read enable_thinking, DeepSeek-V3.1/Holo2 read thinking — the provider injects the union, each template consumes what it knows). Some templates support NO off switch at all and only SIZE reasoning via reasoning_effort. Keys: nothink_prompt_pin = models where the template soft-switch '' in the first user message is the verified way to disable thinking (provider prepends it when reasoning-off is requested). Only list models where the switch was VERIFIED live — vLLM #54744: GLM-5.3 templates read neither knob and no soft-switch; pinning '' there makes the model reason into the token limit (8/12 calls, 13-27s, Issue uniinfer-tu-nothink-pin-schadet-glm-5-3).",
+ "tu": {
+  "nothink_prompt_pin": [
+   "glm-5.2-744b-preview"
+  ]
+ }
+}

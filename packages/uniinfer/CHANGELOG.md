@@ -6,6 +6,28 @@ adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.9.28] — 2026-12-03
+
+### Fixed
+
+- **TU-Denk-Schalter: Pin auf Allowlist, Union immer vervollständigt** (Issue
+  `uniinfer-tu-nothink-pin-schadet-glm-5-3`): Der automatische ``-Pin vor der
+  ersten User-Message lief für ALLE `glm-5*`-Modelle, sobald ein Denk-Schalter
+  auf „aus" stand — an `glm-5.3-744b-experimental` trieb er das Modell in
+  8/12 Aufrufen denkend in die Token-Grenze (13–27 s; ohne Pin 3/3 richtig in
+  3–6 s). Das Template von GLM-5.3 liest weder `enable_thinking`/`thinking`
+  noch einen Soft-Switch (vLLM #54744). Der Pin greift jetzt nur für Modelle
+  aus der neuen shipped Config `config/thinking_switches.json` (initial:
+  `glm-5.2-744b-preview`, dort live verifiziert) — Modellspezifika in Config,
+  nicht im Code.
+- **Union-Injektion bei „aus" immer vollständig:** Setzte der Aufrufer eine
+  Schreibweise selbst (`enable_thinking` oder `thinking`), ergänzte der
+  Provider die andere nicht mehr — ein „aus" per Qwen-Schreibweise kam bei
+  DeepSeek ohne `thinking: false` an (98 s Denk-Loop statt 5–8 s). Beide
+  Schreibweisen werden jetzt per `setdefault` ergänzt; der Wert des Aufrufers
+  gewinnt für seinen eigenen Key.
+
+
 ### Added
 
 - **Key-agnostischer Katalog (Adressierungs-Modell final):** Hauptliste zeigt

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from ..core import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ChatProvider, ModelInfo, REASONING_OFF
 
 from ..errors import map_provider_error, UniInferError, RateLimitError
+from ..config.providers import get_nothink_prompt_pin_models
 from ..logging_utils import log_raw_response
 
 logger = logging.getLogger(__name__)
@@ -374,6 +375,12 @@ class TUProvider(ChatProvider):
     # honors thinking:false, ignores enable_thinking; qwen-3.6-35b is the
     # inverse). New reasoning families pick one of these spellings for free.
     _THINKING_OFF_KNOBS: tuple[str, ...] = ("enable_thinking", "thinking")
+    # Models where the template soft-switch in the first user message is the
+    # VERIFIED way to disable thinking — shipped config, not code
+    # (config/thinking_switches.json; Issue uniinfer-tu-nothink-pin-schadet-glm-5-3).
+    _NOTHINK_PIN_MODELS: frozenset = get_nothink_prompt_pin_models("tu")
+    # Soft-Switch-Token, das das Template liest (nur wo verifiziert).
+    _NOTHINK_PIN_PREFIX = "/nothink"
     ACCESS_TIER = "granted"  # key-granted: TU Wien Aqueduct (university-hosted, access via key — not a public free tier, not paid-$)
     _CREDGOO_SERVICE = "tu"
     _DEFAULT_BASE_URL = TU_BASE_URL
@@ -843,9 +850,14 @@ class TUProvider(ChatProvider):
         # here, so we inject the union of every known "thinking off" spelling:
         # Qwen3.x/Gemma read enable_thinking, DeepSeek V3.1/V4 + Holo2 read
         # thinking. The chat template consumes the key it understands and
-        # ignores the others — no per-model branch needed. Explicit caller
-        # knobs win over the injected default (escape-hatch precedence).
-        if request.reasoning_effort in REASONING_OFF and not (set(ctk) & set(self._THINKING_OFF_KNOBS)):
+        # ignores the others — no per-model branch needed. Caller VALUES win
+        # for their own key (setdefault), but the union is ALWAYS completed:
+        # one spelling alone is not portable across families — a caller
+        # setting only enable_thinking still gets thinking added, so DeepSeek
+        # keeps honoring the off (2026-12-03, Issue
+        # uniinfer-tu-nothink-pin-schadet-glm-5-3: enable_thinking-only ran
+        # 98s thinking on DeepSeek).
+        if request.reasoning_effort in REASONING_OFF:
             for _knob in self._THINKING_OFF_KNOBS:
                 ctk.setdefault(_knob, False)
         # Graduierte reasoning_effort (low/medium/high/xhigh) auf den
@@ -864,24 +876,25 @@ class TUProvider(ChatProvider):
         if ctk:
             payload["chat_template_kwargs"] = ctk
 
-        # GLM-5.x auf Aqueduct honoriert KEINEN der beiden Knobs (live
-        # 2026-11-02: enable_thinking/thinking=false gesetzt — Reasoning
-        # streamt trotzdem; strukt2meta-Kriterien-Extraktion starb an
-        # „Kette leer", weil Content erst nach 60s+ Reasoning kommt). Der
-        # GLM-Chat-Template-Soft-Switch '/nothink' in der ersten User-
-        # Message wirkt (0,8s TTFT, Content sofort, live verifiziert).
-        # Nur zusätzlich gepinnt — die Knobs bleiben für die Familien,
-        # die sie lesen (qwen/deepseek).
+        # Template-Soft-Switch in der ersten User-Message: wirkt NUR, wo das
+        # Chat-Template ihn liest. Kein glm-5*-Präfix im Code — die Liste der
+        # live verifizierten Modelle steht in config/thinking_switches.json
+        # (shipped, wie provider_limits.json). Grund: GLM-5.3-Templates lesen
+        # weder enable_thinking/thinking noch einen Soft-Switch (vLLM #54744,
+        # Maintainer: "GLM-5.3 officially no longer supports enable_thinking")
+        # — der Pin trieb das Modell in 8/12 Aufrufen denkend in die
+        # Token-Grenze (13–27 s; ohne Pin 3/3 richtig in 3–6 s). Nur pinnen,
+        # wo verifiziert (glm-5.2-744b-preview, live 2026-11-02: 0,8 s TTFT).
         _reasoning_off = request.reasoning_effort in REASONING_OFF or any(
             ctk.get(k) is False for k in self._THINKING_OFF_KNOBS
         )
-        if _reasoning_off and str(request.model or "").lower().startswith("glm-5"):
+        if _reasoning_off and str(request.model or "").lower() in self._NOTHINK_PIN_MODELS:
             for i, m in enumerate(payload["messages"]):
                 if m.get("role") == "user":
-                    if not str(m.get("content", "")).lstrip().startswith("/nothink"):
+                    if not str(m.get("content", "")).lstrip().startswith(self._NOTHINK_PIN_PREFIX):
                         payload["messages"][i] = {
                             **m,
-                            "content": "/nothink\n" + str(m.get("content", "")),
+                            "content": self._NOTHINK_PIN_PREFIX + "\n" + str(m.get("content", "")),
                         }
                     break
 

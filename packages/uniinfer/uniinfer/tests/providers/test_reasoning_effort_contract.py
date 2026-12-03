@@ -82,12 +82,15 @@ class TestTuPreparePayload:
         assert ctk["thinking"] is False
 
     def test_explicit_any_knob_wins_over_off_intent(self):
-        """A caller-set DeepSeek knob (thinking) also suppresses the injected
-        default, matching the enable_thinking escape-hatch contract."""
+        """A caller-set knob wins for ITS OWN key (escape hatch), but the
+        union is still completed (2026-12-03, Issue
+        uniinfer-tu-nothink-pin-schadet-glm-5-3): one spelling alone is not
+        portable across reasoning families — suppressing the other spelling
+        left DeepSeek reasoning for 98s despite "off"."""
         p = self._payload(reasoning_effort="none", chat_template_kwargs={"thinking": True})
         ctk = p["chat_template_kwargs"]
         assert ctk["thinking"] is True
-        assert "enable_thinking" not in ctk
+        assert ctk["enable_thinking"] is False
 
     def test_unset_leaves_no_ctk(self):
         p = self._payload()

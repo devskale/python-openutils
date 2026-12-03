@@ -278,3 +278,32 @@ def get_request_multipliers(provider_id: str) -> dict[str, float]:
 def get_all_provider_limits() -> dict:
     """All documented free-tier rate limits, keyed by provider id."""
     return _PROVIDER_LIMITS
+
+
+# --------------------------------------------------------------------------- #
+# Per-model thinking-switch realities (thinking_switches.json)
+# --------------------------------------------------------------------------- #
+_THINKING_SWITCHES_FILE = _Path(__file__).parent / "thinking_switches.json"
+
+
+def _load_thinking_switches() -> dict:
+    """Load thinking_switches.json, skipping non-provider keys (``_doc``)."""
+    try:
+        data = _json.loads(_THINKING_SWITCHES_FILE.read_text())
+        return {k: v for k, v in data.items() if not k.startswith("_")}
+    except (OSError, _json.JSONDecodeError):
+        return {}
+
+
+_THINKING_SWITCHES = _load_thinking_switches()
+
+
+def get_nothink_prompt_pin_models(provider_id: str) -> frozenset:
+    """Models where the template soft-switch '' is the VERIFIED way to
+    disable thinking (provider prepends it on reasoning-off requests).
+    Shipped config, not code: reasoning families differ in what their chat
+    template reads (vLLM reasoning_outputs docs), and some templates have no
+    off switch at all (GLM-5.3, vLLM #54744) — pinning '' there is harmful.
+    Only models listed here are pinned."""
+    models = _THINKING_SWITCHES.get(provider_id, {}).get("nothink_prompt_pin", [])
+    return frozenset(str(m).lower() for m in models)
