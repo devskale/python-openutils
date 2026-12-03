@@ -49,6 +49,8 @@ from llminvoke.config import (
     is_dsgvo_provider,
     resolve_decision_policy,
     resolve_model,
+    thinking_kwargs,
+    thinking_knobs_for,
 )
 
 # Single Source: pyproject ist die einzige Versionsquelle — hier nur lesen
@@ -446,7 +448,7 @@ def _try_model(
     - empty response: treated as a failure (Q8) — retried, then walks to backup.
     """
     attempts = 1 if fail_fast else cfg.retry.attempts
-    merged_kwargs = _deep_merge(cfg.request_kwargs, request_kwargs)
+    merged_kwargs = _glied_kwargs(ref, cfg, _deep_merge(cfg.request_kwargs, request_kwargs))
     err: BaseException = RuntimeError("not attempted")
     for attempt in range(attempts):
         try:
@@ -1091,6 +1093,15 @@ def _stream_via_openai_sdk(
     return _adapt(raw_stream)
 
 
+def _glied_kwargs(ref: ModelRef, cfg: ResolvedConfig, request_kwargs: dict) -> dict:
+    """Die request_kwargs für EIN Kettenglied: die Denk-Absicht der Aufgabe
+    (``cfg.thinking``) in den Schalter dieses Modells übersetzt, unter die
+    ausdrücklichen Argumente des Aufrufs gelegt."""
+    if not cfg.thinking:
+        return request_kwargs
+    return _deep_merge(thinking_kwargs(cfg.thinking, thinking_knobs_for(ref)), request_kwargs)
+
+
 def _start_stream(
     ref: ModelRef,
     cfg: ResolvedConfig,
@@ -1106,6 +1117,7 @@ def _start_stream(
     """
     attempts = cfg.retry.attempts
     err: BaseException = RuntimeError("not attempted")
+    request_kwargs = _glied_kwargs(ref, cfg, request_kwargs)
     for attempt in range(attempts):
         try:
             if cfg.base_url:

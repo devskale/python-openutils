@@ -58,12 +58,29 @@ models:
     context_window: 131072
     max_output_tokens: 32768
     supports_thinking: true
+    # Denken: Schalter des Qwen3-Templates (vLLM „Reasoning Outputs“; 2026-12-02 am
+    # Gateway belegt: wird befolgt). Stufen laut TU-Modellseite; Default dort xhigh.
+    thinking_knobs: {switch: enable_thinking, efforts: [low, medium, xhigh]}
     description: "Qwen 3.8 27B via TU Aqueduct — live verifiziert 2026-10-21 (Completion, Streaming 78 chunks, enable_thinking an/aus)"
   tu@glm-5.3-744b-experimental:
     context_window: 131072
     max_output_tokens: 32768
     supports_thinking: true
+    # Denken (gemessen 2026-12-03 am Gateway, 42 Aufrufe): das Template kennt KEINEN
+    # Ausschalter — `thinking: false` wird ignoriert (30–97 Denk-Tokens, wie ohne
+    # Schalter). Nur die Stufe wirkt: low 36–125 Denk-Tokens < high < max (lang).
+    # `enable_thinking: false` dreht ins Gegenteil: 4 von 5 Aufrufe denken bis zur
+    # Token-Grenze. Das HF-Template nimmt nur low/high, sonst still max → hier
+    # explizit auf [low, high, max] abbilden. Minimum = low.
+    thinking_knobs: {switch: null, efforts: [low, high, max]}
     description: "GLM 5.3 744B via TU Aqueduct (experimental) — GROSSMODELL für AAB-Reviews/offene Dokumente (User 2026-10-30). uniinfer: active/fresh, health B (0.901), tool_call verifiziert. DSGVO via tu-Provider."
+  tu@deepseek-v4-vision-exp-284b:
+    context_window: 393216
+    max_output_tokens: 65536
+    supports_thinking: true
+    description: "DeepSeek-V4-Flash-Vision-Exp via TU Aqueduct („Unser Hauptmodell“, 2 Instanzen, Modellseite 2026-12-03). DSGVO via tu-Provider. Denken: `thinking: false` schaltet ab — 2026-12-03 am Gateway gemessen: 0 Denk-Tokens, 5–8 s; ohne Schalter 40–98 s bei über 1.000 Denk-Tokens, auch auf Stufe low."
+    # vLLM „Reasoning Outputs“: die DeepSeek-Familie schaltet über `thinking` im Template.
+    thinking_knobs: {switch: thinking, efforts: [low, high, max]}
   hab@qwen3.6-35b:
     context_window: 131072
     max_output_tokens: 32768
@@ -206,12 +223,16 @@ packages:
         # mit low 12–18 s bzw. 65 s, 11 Kriterien. Qwen als Backup nimmt beide Schalter an.
         # Bis heute kam kein Schalter an: stream_llm verlor die Task-Parameter (llminvoke
         # 0.3.33 behebt das); der 2026-11-02-Eintrag galt nur für call_llm.
+        # 2026-12-03 — Korrektur auf „reasoning_effort: low schaltet ab“: falsch. GLM
+        # denkte in der Messnacht in voller Länge (96–150 s je Lauf, Hänger bis 15 min,
+        # 3 von 36 Läufen brauchbar). Am Gateway gemessen: `enable_thinking: false`
+        # ließ GLM in 4 von 5 Aufrufen lang denken; ohne den Schalter 1 von 23.
+        # Seit llminvoke 0.3.37 nennt die Aufgabe nur die ABSICHT (`thinking: off`) —
+        # den Schalter kennt das Modell (Katalog `thinking_knobs`): GLM → Stufe low
+        # (es hat keinen Ausschalter), das Qwen-Backup → enable_thinking false.
         model: tu@glm-5.3-744b-experimental
         max_tokens: 32768
-        request_kwargs:
-          chat_template_kwargs:
-            enable_thinking: false
-            reasoning_effort: low
+        thinking: off
   agentos:
     # 2026-10-30 (User): Vergabedaten-Default — agentos verarbeitet Bieter-
     # Unterlagen; die Backup-Kette wird auf DSGVO-Provider gefiltert (nicht-
@@ -239,7 +260,9 @@ packages:
       # AAB-Anforderungs-Extraktion (FAP gather) — 2026-10-30 (User): GLM 5.3
       # 744B als Grossmodell für AAB-Reviews (offene Dokumente).
       # 2026-12-02: `enable_thinking: false` allein ignoriert TU-GLM (wie bei kriterien) → `reasoning_effort: low`.
-      stepAabExtract: {temperature: 0.2, model: tu@glm-5.3-744b-experimental, request_kwargs: {chat_template_kwargs: {enable_thinking: false, reasoning_effort: low}}}
+      # 2026-12-03: auch das war falsch — die Kombination ließ GLM in 4 von 5 Aufrufen lang
+      # denken (Messung am Gateway). Jetzt Absicht statt Schalter, siehe strukt2meta.kriterien.
+      stepAabExtract: {temperature: 0.2, model: tu@glm-5.3-744b-experimental, thinking: off}
       stepLoopFactsheet: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # Orchestrator per-doc assessment — nothink. The per-doc call is a
       # structured classification (does THIS doc cover the criterion?) not deep

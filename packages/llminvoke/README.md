@@ -77,6 +77,28 @@ To preview what a virtual auto model would serve RIGHT NOW (no call, no
 token cost), the gateway exposes `GET /v1/routing/auto` — chosen target,
 fallback chain, filter breakdown, active cooldowns.
 
+## Denken schalten: Absicht je Aufgabe, Schalter je Modell
+
+Der Ein-/Ausschalter gehört zum Chat-Template des Modells, nicht zur Aufgabe. Eine Aufgabe
+(oder Paket-/Default-Ebene in `models.yml` bzw. im Box-Overlay) nennt deshalb nur die Absicht:
+
+```yaml
+tasks:
+  kriterien: {model: tu@glm-5.3-744b-experimental, thinking: off}   # off | minimal | low | medium | high | xhigh | max | on
+```
+
+llminvoke übersetzt sie **je Kettenglied** im Aufruf (`thinking_kwargs`) über die Tabelle des
+Modells im Katalog (`thinking_knobs`: `switch` = Name des Schalters im Template, `efforts` =
+die Stufen, die es kennt). Unbekannte Stufen werden auf die nächsthöhere bekannte abgebildet,
+nie still auf `max`. Modelle ohne Eintrag behalten das bisherige Mapping
+(`off` → `enable_thinking: false`, Stufe → `reasoning_effort`).
+
+| Modell | `thinking_knobs` | `thinking: off` sendet | Gemessen 2026-12-03 (TU-Gateway) |
+|---|---|---|---|
+| `tu@qwen-3.8-27b` | `{switch: enable_thinking, efforts: [low, medium, xhigh]}` | `enable_thinking: false` | aus |
+| `tu@deepseek-v4-vision-exp-284b` | `{switch: thinking, efforts: [low, high, max]}` | `thinking: false` | aus (0 Denk-Tokens); ohne Schalter denkt es auch auf `low` weiter |
+| `tu@glm-5.3-744b-experimental` | `{switch: null, efforts: [low, high, max]}` | `reasoning_effort: low` | kein Ausschalter; `enable_thinking: false` ließ es in 4 von 5 Aufrufen lang denken |
+
 ## Config resolution (ADR 0004)
 
 Model config — which model, params, backups, retry, DSGVO — resolves through `resolve_model` per a strict precedence chain:

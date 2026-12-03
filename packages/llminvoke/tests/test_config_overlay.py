@@ -205,12 +205,13 @@ def test_empty_stream_phrasen_erkannt():
         assert classify_error(RuntimeError(msg)) in ("empty_response",)
 
 
-def test_glm_katalog_tasks_schalten_thinking_via_reasoning_effort_low_ab():
-    """TU-GLM ignoriert `enable_thinking: false` allein (Befund 2026-12-02) — jeder
-    GLM-Nothink-Task im Katalog trägt zusätzlich `reasoning_effort: low`."""
+def test_glm_katalog_tasks_nennen_nur_die_absicht():
+    """2026-12-03: Der Test hier schrieb die falsche Behauptung fest, `reasoning_effort: low`
+    schalte GLMs Denken ab. Gemessen: GLM kennt keinen Ausschalter, `enable_thinking: false`
+    ließ es lang denken. Jetzt tragen die Aufgaben die Absicht, das Modell den Schalter —
+    die Matrix liegt in test_thinking_knobs.py."""
     for package, task in (("strukt2meta", "kriterien"), ("agentos", "stepAabExtract")):
         r = config.resolve_model(package=package, task=task)
         assert r.model == "glm-5.3-744b-experimental"
-        ctk = r.request_kwargs.get("chat_template_kwargs", {})
-        assert ctk.get("enable_thinking") is False
-        assert ctk.get("reasoning_effort") == "low"
+        assert r.thinking == "off"
+        assert "chat_template_kwargs" not in r.request_kwargs

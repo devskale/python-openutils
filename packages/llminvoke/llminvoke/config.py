@@ -147,6 +147,11 @@ class ResolvedConfig:
     # vllm kennt nur die nackte model-id (dgx 2026-09-22). clients.yml: bare_model: true
     bare_model: bool = False
     bearer: str | None = None          # resolved key (credgoo/env/inline), not the ref
+    # Absicht der Aufgabe (off|minimal|low|…|on), wenn das Primärmodell seine Schalter im
+    # Katalog trägt (`thinking_knobs`) — übersetzt wird JE GLIED im Aufruf
+    # (:func:`thinking_kwargs`). None: kein Denken-Schalter oder schon Legacy-mapped
+    # in ``request_kwargs``.
+    thinking: str | None = None
 
     @property
     def chain(self) -> list[ModelRef]:
@@ -383,6 +388,98 @@ def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]
     return out
 
 
+# ── Denken: die Aufgabe nennt die Absicht, das Modell kennt seinen Schalter ──
+# Der Schalter gehört zum Chat-Template, nicht zur Aufgabe (pi-ai löst es genauso:
+# `thinkingFormat` + `thinkingLevelMap` je Modell in models.json). Gemessen 2026-12-03
+# am TU-Gateway (denk-schalter-sonde, 66 Aufrufe):
+#   Qwen3        `chat_template_kwargs.enable_thinking: false`         schaltet aus
+#   DeepSeek-V4  `chat_template_kwargs.thinking: false`                schaltet aus (0 Denk-Tokens);
+#                ohne Schalter oder nur `reasoning_effort` denkt es weiter (≥ 1.000 Tokens)
+#   GLM-5.3      KEIN Ausschalter (`thinking` wird ignoriert); nur die Stufe wirkt:
+#                low (36–125 Denk-Tokens) < high < max (lang). `enable_thinking: false`
+#                dreht ins Gegenteil: 4 von 5 Aufrufe denken bis zur Token-Grenze.
+# Das HF-Template von GLM-5.3 nimmt nur low/high, alles andere wird still zu max —
+# deshalb werden Stufen hier explizit auf die bekannten des Modells abgebildet.
+DENK_STUFEN = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def normalize_thinking(value: Any) -> str | None:
+    """`off|none|minimal|low|medium|high|xhigh|max|on` — YAML liest `off`/`on` als bool."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return str(value).strip().lower()
+
+
+def thinking_knobs_for(ref: ModelRef) -> dict[str, Any] | None:
+    """Katalog-Eintrag ``thinking_knobs`` eines Modells oder None (kein Wissen → Legacy-Pfad).
+
+    ``switch``: Name des Ein/Ausschalters im Chat-Template (null = das Template kennt
+    keinen); ``efforts``: die Stufen, die das Template kennt, aufsteigend.
+    """
+    k = ((_load_registry().get("models") or {}).get(str(ref)) or {}).get("thinking_knobs")
+    if not k:
+        return None
+    switch = k.get("switch") or None
+    efforts = sorted({e for e in (k.get("efforts") or []) if e in DENK_STUFEN}, key=DENK_STUFEN.index)
+    return {"switch": switch, "efforts": efforts}
+
+
+def thinking_kwargs(intent: str | None, knobs: dict[str, Any] | None) -> dict[str, Any]:
+    """Übersetzt die Absicht in ``request_kwargs`` für EIN Modell.
+
+    Ohne Modell-Wissen (``knobs`` None) gilt das bisherige Mapping für alle
+    (aus → ``enable_thinking: false``; Stufe → ``reasoning_effort`` oben).
+    Mit Tabelle: aus → der Schalter des Modells, oder — ohne Schalter — die niedrigste
+    Stufe; Stufe → Schalter ein plus die nächsthöhere bekannte Stufe (nie still zu max).
+    """
+    if intent is None:
+        return {}
+    if knobs is None:
+        if intent in ("off", "none"):
+            return {"chat_template_kwargs": {"enable_thinking": False}}
+        return {"reasoning_effort": intent} if intent in DENK_STUFEN else {}
+    ctk: dict[str, Any] = {}
+    if intent in ("off", "none"):
+        if knobs["switch"]:
+            return {"chat_template_kwargs": {knobs["switch"]: False}}
+        intent = "minimal"  # kein Ausschalter: die niedrigste Stufe ist das Minimum
+    if intent != "on":
+        if knobs["efforts"]:
+            i = DENK_STUFEN.index(intent) if intent in DENK_STUFEN else 0
+            ctk["reasoning_effort"] = next(
+                (e for e in knobs["efforts"] if DENK_STUFEN.index(e) >= i), knobs["efforts"][-1]
+            )
+        if knobs["switch"]:
+            ctk[knobs["switch"]] = True
+    return {"chat_template_kwargs": ctk} if ctk else {}
+
+
+def catalog_thinking_violations(registry: dict[str, Any] | None = None) -> list[str]:
+    """Aufgaben mit von Hand gesetztem ``enable_thinking``, obwohl ihr Modell einen
+    anderen (oder keinen) Schalter trägt — die Verstoßform vom 2.12.2026: GLM +
+    ``enable_thinking: false`` ließ das Modell in 4 von 5 Aufrufen lang denken.
+    Aufgaben ohne Schalter-Wissen ihres Modells bleiben legitim (Legacy-Pfad)."""
+    registry = registry if registry is not None else _load_registry()
+    models = registry.get("models") or {}
+    funde: list[str] = []
+    for package, pkg in (registry.get("packages") or {}).items():
+        for task, profil in ((pkg or {}).get("tasks") or {}).items():
+            modell = str(profil.get("model") or "")
+            knobs = (models.get(modell) or {}).get("thinking_knobs")
+            if not modell or not knobs or knobs.get("switch") == "enable_thinking":
+                continue  # Legacy-Pfad (kein Wissen) oder der Schalter passt
+            schalter = knobs.get("switch")
+            ctk = (profil.get("request_kwargs") or {}).get("chat_template_kwargs") or {}
+            if "enable_thinking" in ctk:
+                funde.append(
+                    f"{package}.{task}: {modell} schaltet über {schalter or 'nur die Stufe'}, "
+                    f"die Aufgabe schickt enable_thinking={ctk['enable_thinking']}"
+                )
+    return funde
+
+
 def _chain(cfg: dict[str, Any], package: str | None, task: str | None) -> dict[str, Any]:
     """Flatten one file's default ← package ← task into a single dict
     (task most specific wins). The ``tasks`` container itself never leaks out."""
@@ -459,7 +556,7 @@ def resolve_model(
     bearer_ref: str | None = eff.get("bearer") or (
         os.environ.get("OPENAI_API_KEY", "").strip() or None
     )
-    thinking: str | bool | None = eff.get("thinking")     # off|on|none|low|medium|high (mapped per model at return)
+    thinking = normalize_thinking(eff.get("thinking"))   # off|none|minimal|low|medium|high|xhigh|max|on
     task_kwargs: dict = dict(eff.get("request_kwargs") or {})
 
     # ── build refs + DSGVO-filter backups ──
@@ -486,22 +583,22 @@ def resolve_model(
     if gp and gm:
         primary = ModelRef(provider=gp, model=gm)
 
-    # ── map `thinking` → the provider's reasoning knob (per model) ──
-    # qwen-3.x: chat_template_kwargs.enable_thinking (off=False). reasoning_effort
-    # models (o-series-style): minimal/low/medium/high. 'on'/None = default.
-    # 'off' AND 'none' both mean "disable reasoning" (uniinfer REASONING_OFF) and
-    # both map to the chat-template knob — NOT reasoning_effort: aqueduct-backed
-    # TU models 400 on reasoning_effort (UnsupportedParamsError, verified live
-    # 2026-09-09), while chat_template_kwargs.enable_thinking=false is honored
-    # by the same endpoint (verified same day).
-    if thinking is not None:
-        thinking = "on" if isinstance(thinking, bool) and thinking else \
-                   "off" if isinstance(thinking, bool) else str(thinking).strip().lower()
+    # ── `thinking` → der Schalter des Modells ──
+    # Kennt das Primärmodell seine Schalter (Katalog `thinking_knobs`), bleibt die
+    # Absicht in ``cfg.thinking`` stehen und wird JE Kettenglied im Aufruf
+    # übersetzt (ein Backup mit anderem Template bekommt seinen eigenen Schalter).
+    # Sonst das bisherige Mapping für alle Glieder: 'off'/'none' →
+    # chat_template_kwargs.enable_thinking=false (TU-Modelle 400ten 2026-09-09 auf
+    # reasoning_effort OBEN, der Template-Schalter ward gehorsam); Stufe →
+    # reasoning_effort oben; 'on' = Server-Standard. 2026-12-03 (Owner: „minimales
+    # Denken"): ein Schalter für alle Modelle war falsch — GLM drehte damit auf lang.
+    je_glied = thinking is not None and thinking_knobs_for(primary) is not None
+    if thinking is not None and not je_glied:
         if thinking in ("off", "none"):
             ctk = dict(task_kwargs.get("chat_template_kwargs") or {})
             ctk.setdefault("enable_thinking", False)
             task_kwargs["chat_template_kwargs"] = ctk
-        elif thinking in ("minimal", "low", "medium", "high"):
+        elif thinking in DENK_STUFEN:
             task_kwargs["reasoning_effort"] = thinking
 
     bearer = _resolve_bearer(bearer_ref)
@@ -518,6 +615,7 @@ def resolve_model(
         base_url=base_url,
         bare_model=bare_model,
         bearer=bearer,
+        thinking=thinking if je_glied else None,
     )
 
 
