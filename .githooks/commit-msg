@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# commit-msg — keine KI-Attribution in Commit-Messages (User-Regel 2026-12-03).
+# Gleicher Hook in allen kontext.one-Repos; die Wörterliste lebt EINMAL im Metarepo
+# (scripts/lib/ai-attribution.test.yml). Sub-Repo standalone (kein Metarepo
+# darüber) → kein Check, still. Bypass: git commit --no-verify.
+set -uo pipefail
+top="$(git rev-parse --show-toplevel)"
+for meta in "$top" "$(dirname "$top")"; do
+  chk="$meta/scripts/lib/ai-attribution.pruefe.py"
+  [ -f "$chk" ] || continue
+  if python3 -c 'import yaml' 2>/dev/null; then exec python3 "$chk" --message "$1"
+  else exec uv run --quiet --with pyyaml python3 "$chk" --message "$1"; fi
+done
+exit 0
