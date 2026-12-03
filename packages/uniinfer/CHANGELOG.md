@@ -6,6 +6,17 @@ adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`scripts/thinking-probe.py`:** die dauerhafte Messung für die Denk-Schalter-
+  Logik (Issue uniinfer-tu-nothink-pin-schadet-glm-5-3, befördert aus den
+  Sonden des Briefings). Eine Frage mit bekannter Antwort, je Modell ×
+  Schalter-Variante Denk-Tokens/Dauer/Ende/Richtigkeit über den PROXY-Pfad
+  (dort lebt die Logik: Union-Injektion + Pin-Allowlist). Inkrementelles
+  `logs/thinking-probe.jsonl`; llminvoke-frei (httpx + UNII_GRANT). Unter
+  paralleler Last gemessene Ausreißer sind Messwerte, keine Fehler — jede
+  Zeile landet im JSONL.
+
 ## [0.9.28] — 2026-12-03
 
 ### Fixed
