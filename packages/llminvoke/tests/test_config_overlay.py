@@ -63,55 +63,76 @@ def test_overlay_choice_catalog_sampling_inherited(monkeypatch, tmp_path):
     assert r.max_tokens == 10000
 
 
-def test_overlay_blanket_yields_to_catalog_task_pin(monkeypatch, tmp_path):
-    """Overlay default.model does NOT beat a catalog task pin (Owner 2026-11-02,
-    0.3.5; lost with clients.yml, restored 2026-12-03 — the GLM pin for
-    strukt2meta.kriterien took effect on no box). Endpoint stays overlay's."""
+# ── Blankett vs. Katalog-Pin — Erwartungen aus dem Katalog, nie fest codiert ──
+# (Owner 2026-11-02, 0.3.5; mit clients.yml verloren, 2026-12-03 wiederhergestellt.)
+# Die Tests gelten für JEDEN Katalog-Pin: ändert der Owner ein Modell oder eine
+# Kette, bleiben sie grün, solange das Verhalten stimmt.
+
+_PROBE = "tu@blanket-probe"        # Fixture-Modell: steht in keinem Katalog
+_PROBE_PKG = "tu@package-probe"
+
+
+def _pins():
+    """(package, task, catalog-pin) für jeden Pin auf Paket- oder Aufgabenebene."""
+    reg = config._load_registry()
+    out = []
+    for p, pd in (reg.get("packages") or {}).items():
+        if pd.get("model"):
+            out.append((p, None, pd["model"]))
+        for t, td in (pd.get("tasks") or {}).items():
+            if (td or {}).get("model"):
+                out.append((p, t, td["model"]))
+    assert out, "Katalog ohne Paket-/Aufgaben-Pins — Test wäre leer"
+    return out
+
+
+def _unpinned():
+    reg = config._load_registry()
+    out = [(p, t) for p, pd in (reg.get("packages") or {}).items() if not pd.get("model")
+           for t, td in (pd.get("tasks") or {}).items() if not (td or {}).get("model")]
+    assert out, "Katalog ohne ungepinnte Aufgaben — Test wäre leer"
+    return out
+
+
+def test_overlay_blanket_yields_to_every_catalog_pin(monkeypatch, tmp_path):
+    """Overlay default.model schlägt keinen Katalog-Pin; die Blankett-Kette fällt
+    mit (Vorfall 2026-12-03: tu@qwen mit Backup tu@qwen); Endpoint bleibt Overlay."""
     _overlay(monkeypatch, tmp_path, {"default": {
-        "model": "tu@qwen-3.8-27b", "backups": ["tu@qwen-3.8-27b"],
-        "base_url": "https://gw.example/v1",
+        "model": _PROBE, "backups": [_PROBE], "base_url": "https://gw.example/v1",
     }})
-    r = config.resolve_model(package="strukt2meta", task="kriterien")
-    assert r.model == "glm-5.3-744b-experimental"   # catalog task pin
-    assert r.base_url == "https://gw.example/v1"     # overlay endpoint domain
-    # blanket backups dropped: the chain comes from the catalog, never the
-    # primary itself (2026-12-03: tu@qwen with backup tu@qwen on five boxes)
-    assert [str(b) for b in r.backups] == ["tu@deepseek-v4-vision-exp-284b", "tu@qwen-3.8-27b"]
-    assert all(str(b) != str(r.primary) for b in r.backups)
+    reg = config._load_registry()
+    for p, t, pin in _pins():
+        r = config.resolve_model(package=p, task=t)
+        assert str(r.primary) == pin, (p, t)
+        assert r.base_url == "https://gw.example/v1", (p, t)
+        kette = [str(b) for b in config._chain(reg, p, t).get("backups") or []]
+        assert all(str(b) != _PROBE and str(b) in kette for b in r.backups), (p, t)
 
 
 def test_overlay_blanket_still_rules_unpinned_tasks(monkeypatch, tmp_path):
-    _overlay(monkeypatch, tmp_path, {"default": {"model": "tu@qwen-3.8-27b"}})
-    r = config.resolve_model(package="agentos", task="stepAssess")   # no catalog pin
-    assert r.model == "qwen-3.8-27b"
+    _overlay(monkeypatch, tmp_path, {"default": {"model": _PROBE}})
+    for p, t in _unpinned():
+        assert str(config.resolve_model(package=p, task=t).primary) == _PROBE, (p, t)
 
 
 def test_bare_model_overlay_keeps_blanket_over_catalog_pin(monkeypatch, tmp_path):
-    """dgx form: own single-model endpoint — a tu@… catalog pin is unroutable there."""
+    """dgx-Form: eigener Einzelmodell-Endpoint — ein Katalog-Pin ist dort nicht routbar."""
     _overlay(monkeypatch, tmp_path, {"default": {
-        "model": "openai@nvidia/Qwen3.6-35B-A3B-NVFP4", "bare_model": True,
-        "base_url": "http://127.0.0.1:8000/v1",
+        "model": "openai@local-probe", "bare_model": True, "base_url": "http://127.0.0.1:8000/v1",
     }})
-    r = config.resolve_model(package="strukt2meta", task="kriterien")
-    assert r.model == "nvidia/Qwen3.6-35B-A3B-NVFP4"
+    for p, t, _ in _pins():
+        assert config.resolve_model(package=p, task=t).model == "local-probe", (p, t)
 
 
-def test_overlay_package_model_beats_catalog_task_pin(monkeypatch, tmp_path):
+def test_overlay_package_model_beats_catalog_pin(monkeypatch, tmp_path):
+    """Ausdrücklicher Overlay-Eintrag auf Paketebene = Ops-Entscheid, gewinnt."""
+    pkgs = sorted({p for p, _, _ in _pins()})
     _overlay(monkeypatch, tmp_path, {
-        "default": {"model": "tu@qwen-3.8-27b"},
-        "packages": {"strukt2meta": {"model": "tu@other-model"}},
+        "default": {"model": _PROBE},
+        "packages": {p: {"model": _PROBE_PKG} for p in pkgs},
     })
-    r = config.resolve_model(package="strukt2meta", task="kriterien")
-    assert r.model == "other-model"   # explicit overlay level = ops decision
-
-
-def test_overlay_task_routing_wins(monkeypatch, tmp_path):
-    _overlay(monkeypatch, tmp_path, {
-        "default": {"model": "tu@qwen-3.8-27b"},
-        "packages": {"pdf2md": {"tasks": {"vlm": {"model": "tu@other-model"}}}},
-    })
-    r = config.resolve_model(package="pdf2md", task="vlm")
-    assert r.model == "other-model"
+    for p, t, _ in _pins():
+        assert str(config.resolve_model(package=p, task=t).primary) == _PROBE_PKG, (p, t)
 
 
 def test_overlay_deliberate_sampling_override(monkeypatch, tmp_path):

@@ -166,14 +166,15 @@ def test_overlay_kann_die_absicht_pro_aufgabe_setzen(monkeypatch, tmp_path):
 
 # ── Draht-Ebene: jedes Kettenglied bekommt seinen Schalter ─────────────
 
-def _glieder_urlaub(monkeypatch):
-    """Fake-Gateway: zeichnet die request_kwargs je Glied auf; GLM fällt vor dem ersten Token aus."""
+def _glieder_urlaub(monkeypatch, antwortet):
+    """Fake-Gateway: zeichnet die request_kwargs je Glied auf; nur ``antwortet`` liefert,
+    alle Glieder davor fallen vor dem ersten Token aus — so läuft die ganze Kette."""
     import llminvoke
     gesehen = []
 
     def fake(*, provider, model, **kw):
         gesehen.append((model, kw["request_kwargs"]))
-        if model.startswith("glm"):
+        if model != antwortet:
             raise RuntimeError("kein gesundes Deployment")
         return iter([types.SimpleNamespace(  # bereits adaptierte Chunks (Duck-Typ-Vertrag)
             message=types.SimpleNamespace(content="ok", reasoning_content=None), thinking=None, usage=None)])
@@ -182,15 +183,33 @@ def _glieder_urlaub(monkeypatch):
     return gesehen
 
 
+def _aufgaben_mit_absicht_und_kette():
+    """Katalog-Aufgaben mit Denk-Absicht, Schalter-Wissen am Primärmodell und Backups —
+    aus dem Katalog gelesen, nicht fest codiert."""
+    reg = config._load_registry()
+    out = []
+    for p, pd in (reg.get("packages") or {}).items():
+        for t in (pd.get("tasks") or {}):
+            r = config.resolve_model(package=p, task=t)
+            if r.thinking is not None and r.backups:
+                out.append((p, t))
+    assert out, "keine Katalog-Aufgabe mit Absicht + Kette — Test wäre leer"
+    return out
+
+
 def test_kette_schickt_je_glied_seinen_schalter(monkeypatch):
+    """Jedes Glied der Kette bekommt den Schalter SEINES Modells (thinking_knobs),
+    nicht den des Primärmodells — Vorfall 2026-12-02/03: ein Schalter für alle
+    ließ GLM bis zur Frist denken."""
     import llminvoke
-    gesehen = _glieder_urlaub(monkeypatch)
-    cfg = dataclasses.replace(config.resolve_model(package="strukt2meta", task="kriterien"),
-                              base_url="https://gateway/v1", bearer="tok",
-                              retry=RetryPolicy(attempts=1))
-    text = "".join(llminvoke.stream_llm(config=cfg, prompt="x"))
-    assert text == "ok"
-    # AAB-Kette (Owner 2026-12-03): GLM → DeepSeek → Qwen 3.8
-    assert [m for m, _ in gesehen] == ["glm-5.3-744b-experimental", "deepseek-v4-vision-exp-284b"]
-    assert gesehen[0][1]["chat_template_kwargs"] == {"reasoning_effort": "low"}      # GLM: Stufe, kein Schalter
-    assert gesehen[1][1]["chat_template_kwargs"] == {"thinking": False}              # DeepSeek-Backup: sein Schalter
+    for p, t in _aufgaben_mit_absicht_und_kette():
+        base = config.resolve_model(package=p, task=t)
+        glieder = [base.primary, *base.backups]
+        gesehen = _glieder_urlaub(monkeypatch, antwortet=glieder[-1].model)
+        cfg = dataclasses.replace(base, base_url="https://gateway/v1", bearer="tok",
+                                  retry=RetryPolicy(attempts=1))
+        assert "".join(llminvoke.stream_llm(config=cfg, prompt="x")) == "ok", (p, t)
+        assert [m for m, _ in gesehen] == [g.model for g in glieder], (p, t)
+        for g, (_, kw) in zip(glieder, gesehen):
+            soll = config.thinking_kwargs(base.thinking, config.thinking_knobs_for(g))
+            assert kw.get("chat_template_kwargs") == soll.get("chat_template_kwargs"), (p, t, str(g))
