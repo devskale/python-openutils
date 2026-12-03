@@ -492,6 +492,47 @@ def _chain(cfg: dict[str, Any], package: str | None, task: str | None) -> dict[s
     return out
 
 
+def _blanket_yields_to_catalog_pin(
+    catalog_src: dict[str, Any],
+    overlay_src: dict[str, Any],
+    overlay: dict[str, Any],
+    package: str | None,
+    task: str | None,
+) -> dict[str, Any]:
+    """Ein Overlay-Blankett (nur ``default.model``) schlägt keinen Katalog-Pin.
+
+    Owner 2026-11-02 („AAB → Großmodell, per Default einstellbar, OHNE
+    overrides“), umgesetzt in 0.3.5 — damals nur für das Legacy-clients.yml;
+    mit dessen Ende ging die Regel still verloren (2026-12-03 wiederhergestellt:
+    der GLM-Pin für strukt2meta.kriterien wirkte auf keiner Box). Regel:
+
+    - nennt der Katalog für Paket/Aufgabe ein Modell und das Overlay dort KEINS
+      (weder ``packages.<p>.model`` noch ``tasks.<t>.model``), fallen das
+      Blankett-``model`` und seine ``backups`` weg — Modell und Kette kommen
+      aus dem Katalog; ``base_url``/``bearer`` bleiben Overlay-Domäne;
+    - ein ausdrücklicher Overlay-Eintrag auf Paket-/Aufgabenebene gewinnt;
+    - ``bare_model``-Overlays (eigener Einzelmodell-Endpoint, z. B. lokaler
+      vLLM auf der dgx) behalten ihr Blankett: ein ``tu@…``-Pin ist dort nicht
+      routbar.
+    """
+    if not package or not overlay.get("model") or overlay.get("bare_model"):
+        return overlay
+    cat_pkg = (catalog_src.get("packages") or {}).get(package) or {}
+    ov_pkg = (overlay_src.get("packages") or {}).get(package) or {}
+    cat_pin = cat_pkg.get("model") or (
+        ((cat_pkg.get("tasks") or {}).get(task) or {}).get("model") if task else None
+    )
+    ov_pin = ov_pkg.get("model") or (
+        ((ov_pkg.get("tasks") or {}).get(task) or {}).get("model") if task else None
+    )
+    if not cat_pin or ov_pin:
+        return overlay
+    out = dict(overlay)
+    out.pop("model", None)
+    out.pop("backups", None)  # Blankett-Ausweiche passt nicht zum Katalog-Pin
+    return out
+
+
 def resolve_model(
     package: str | None = None,
     client: str | None = None,
@@ -501,8 +542,11 @@ def resolve_model(
     """Resolve the effective model config per the models.yml hierarchy.
 
     Layers (low → high): catalog (default/package/task) ← box overlay
-    (default/package/task — the overlay beats the catalog at ANY level,
-    deep-merged), then the caller's env prefix pins the primary on top.
+    (default/package/task — the overlay beats the catalog at the same or a
+    more specific level, deep-merged; an overlay BLANKET ``default.model``
+    does not beat a catalog package/task pin, see
+    ``_blanket_yields_to_catalog_pin``), then the caller's env prefix pins
+    the primary on top.
     Team settings (DB) sit above the overlay in klark0's TS port; llminvoke
     itself sees files + env only.
 
@@ -523,6 +567,7 @@ def resolve_model(
     # prinzipbedingt nicht mehr übersteuern). Modus-Defaults leben in der
     # Registry (User 2026-11-02), ein 0.3.5-Blankett-Sonderrecht gibt es
     # nicht mehr.
+    overlay = _blanket_yields_to_catalog_pin(catalog_src, overlay_src, overlay, package, task)
     eff = _deep_merge(catalog, overlay)
 
     # Owner 2026-11-16 („alles via config"): KEIN hartkodierter Code-Default

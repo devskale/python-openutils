@@ -196,6 +196,7 @@ packages:
     tasks:
       fnamer:
         model: tu@qwen-3.8-27b  # 2026-11-26 (User): nur hab@/tu@ — war openrouter@google/gemma-3-27b-it:free
+        backups: [hab@qwen3.6-35b]  # 2026-12-03 (Owner: jede Kette ein Zweitmodell) — erbte sonst tu@qwen = sich selbst
       blank:
         model: hab@qwen3.6-35b
 
@@ -204,8 +205,10 @@ packages:
     # Dokumente) → Grossmodell per TASK (kriterien: GLM 5.3 744B);
     # B-Verzeichnis (Bieter-Docs) → Paket-Default DSGVO-gefiltert.
     # dsgvo_required gilt paketweit — tu/hab sind dsgvo:true, GLM/tu geht
-    # dadurch auch für die AAB-Aufgabe durch. KEIN Overlay-Override nötig
-    # (Legacy-Blankett schlägt Katalog-Task-Modelle nicht mehr, llminvoke 0.3.5).
+    # dadurch auch für die AAB-Aufgabe durch. KEIN Overlay-Override nötig:
+    # ein Overlay-Blankett (default.model) schlägt Katalog-Pins auf Paket-/
+    # Aufgabenebene nicht (llminvoke 0.3.5 nur fürs Legacy-clients.yml; ging mit
+    # dessen Ende verloren — 0.3.38 stellt es für alle Overlays wieder her).
     dsgvo_required: true
     max_tokens: 16384
     temperature: 0.1  # constrained Klassifikation (2026-11-20: 0.7 sampelte selbstwidersprüchlich)

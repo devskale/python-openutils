@@ -1727,7 +1727,7 @@ wheels = [
 
 [[package]]
 name = "llminvoke"
-version = "0.3.37"
+version = "0.3.38"
 source = { editable = "." }
 dependencies = [
     { name = "credgoo" },

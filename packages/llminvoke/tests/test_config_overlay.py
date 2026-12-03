@@ -63,14 +63,46 @@ def test_overlay_choice_catalog_sampling_inherited(monkeypatch, tmp_path):
     assert r.max_tokens == 10000
 
 
-def test_overlay_beats_catalog_at_any_level(monkeypatch, tmp_path):
-    """Overlay default.model overrides a CATALOG task-pinned model
-    (contract: overlay > catalog, any level)."""
-    _overlay(monkeypatch, tmp_path, {"default": {"model": "tu@qwen-3.8-27b"}})
-    # catalog md2blank.tasks.blank pins tu@qwen-3.8-27b … same value would
-    # prove nothing — use a task pin we can distinguish: strukt2meta.kriterien
+def test_overlay_blanket_yields_to_catalog_task_pin(monkeypatch, tmp_path):
+    """Overlay default.model does NOT beat a catalog task pin (Owner 2026-11-02,
+    0.3.5; lost with clients.yml, restored 2026-12-03 — the GLM pin for
+    strukt2meta.kriterien took effect on no box). Endpoint stays overlay's."""
+    _overlay(monkeypatch, tmp_path, {"default": {
+        "model": "tu@qwen-3.8-27b", "backups": ["tu@qwen-3.8-27b"],
+        "base_url": "https://gw.example/v1",
+    }})
     r = config.resolve_model(package="strukt2meta", task="kriterien")
-    assert r.model == "qwen-3.8-27b"  # overlay default, not the task pin
+    assert r.model == "glm-5.3-744b-experimental"   # catalog task pin
+    assert r.base_url == "https://gw.example/v1"     # overlay endpoint domain
+    # blanket backups dropped: the chain comes from the catalog, never the
+    # primary itself (2026-12-03: tu@qwen with backup tu@qwen on five boxes)
+    assert "tu@qwen-3.8-27b" in [str(b) for b in r.backups]
+    assert all(str(b) != str(r.primary) for b in r.backups)
+
+
+def test_overlay_blanket_still_rules_unpinned_tasks(monkeypatch, tmp_path):
+    _overlay(monkeypatch, tmp_path, {"default": {"model": "tu@qwen-3.8-27b"}})
+    r = config.resolve_model(package="agentos", task="stepAssess")   # no catalog pin
+    assert r.model == "qwen-3.8-27b"
+
+
+def test_bare_model_overlay_keeps_blanket_over_catalog_pin(monkeypatch, tmp_path):
+    """dgx form: own single-model endpoint — a tu@… catalog pin is unroutable there."""
+    _overlay(monkeypatch, tmp_path, {"default": {
+        "model": "openai@nvidia/Qwen3.6-35B-A3B-NVFP4", "bare_model": True,
+        "base_url": "http://127.0.0.1:8000/v1",
+    }})
+    r = config.resolve_model(package="strukt2meta", task="kriterien")
+    assert r.model == "nvidia/Qwen3.6-35B-A3B-NVFP4"
+
+
+def test_overlay_package_model_beats_catalog_task_pin(monkeypatch, tmp_path):
+    _overlay(monkeypatch, tmp_path, {
+        "default": {"model": "tu@qwen-3.8-27b"},
+        "packages": {"strukt2meta": {"model": "tu@other-model"}},
+    })
+    r = config.resolve_model(package="strukt2meta", task="kriterien")
+    assert r.model == "other-model"   # explicit overlay level = ops decision
 
 
 def test_overlay_task_routing_wins(monkeypatch, tmp_path):
