@@ -4,14 +4,14 @@
 
 ## Tooling
 
-- Python 3.9+ · **uv** (nie pip) · Monorepo: `packages/credgoo/`, `packages/uniinfer/` — je eigene `pyproject.toml` + `uv.lock`
+- Python 3.9+ · **uv** (nie pip) · Monorepo: `packages/{llminvoke,uniinfer,credgoo,promptloader}/` — je eigene `pyproject.toml` + `uv.lock`
 - Setup/Tests: `cd packages/<pkg> && uv sync` · `uv run pytest [-k …]` · uniinfer-Extras: `uv sync --extra anthropic --extra gemini` (oder `--extra all`)
 - Pre-commit (einmal pro Klon verdrahten: `git config core.hooksPath .githooks`): auto-synced `uv.lock` bei gestagtem pyproject-Change und verifiziert via `scripts/check-locks`; manueller Voll-Check: `scripts/check-locks --all`
 - Repo-Modus: Meta-Setup liegt vor, wenn `../repos.yml` existiert (Siblings = Metarepo-Layout); standalone sonst — Packages installieren via `uv sync`.
 
 ## Consumers
 
-- python-utils importiert credgoo/uniinfer via **git URL** von GitHub (nie lokaler Pfad, nie PyPI)
+- python-utils importiert llminvoke/uniinfer/credgoo via **git URL** von GitHub (nie lokaler Pfad, nie PyPI)
 - klark0 spricht den uniinfer-Proxy via `/api/ai/uniinfer/stream` (Frontend-Verbrauch: klark0 `lib/ai/` — siehe [`../klark0/AGENTS.md`](../klark0/AGENTS.md))
 - External install: `uv pip install -r https://skale.dev/credgoo` / `uniinfer`
 
@@ -23,7 +23,7 @@
 
 ## Version Bumps
 
-Nach Änderungen an credgoo/uniinfer:
+Nach Änderungen an einem Package:
 
 1. Commit + push auf `main` (python-openutils)
 2. Vom Metarepo: `./k.sh deps bump <pkg>` (enuminiert Locks, `-P`'t alle internen Packages + `--refresh`, Producer + alle Consumer), dann `python-utils` auf `dev` pushen
@@ -60,6 +60,8 @@ Pickup neuer Versionen läuft über die gepinnten `uv.lock`s (git URL) — Rollo
 
 ## Package-Docs
 
+- **llminvoke** (LLM-Aufrufe, Modell-Registry `models.yml`, Ketten je Paket/Aufgabe): [`packages/llminvoke/README.md`](packages/llminvoke/README.md) — Modell-Änderungen prüfen: Metarepo-Gate `box-models-form.test` + `./k.sh health llm`
+- **promptloader** (Prompt-Auflösung aus kontext-prompts): [`packages/promptloader/README.md`](packages/promptloader/README.md)
 - **UniInfer**: [`packages/uniinfer/AGENTS.md`](packages/uniinfer/AGENTS.md) — Provider-Patterns, API-Kompatibilität, async/sync · [`packages/uniinfer/CONTEXT.md`](packages/uniinfer/CONTEXT.md)
 - **Credgoo**: [`packages/credgoo/AGENTS.md`](packages/credgoo/AGENTS.md) — Security, Encryption, File-Permissions · [`packages/credgoo/CONTEXT.md`](packages/credgoo/CONTEXT.md)
 
