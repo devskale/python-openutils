@@ -234,6 +234,11 @@ packages:
         # den Schalter kennt das Modell (Katalog `thinking_knobs`): GLM → Stufe low
         # (es hat keinen Ausschalter), das Qwen-Backup → enable_thinking false.
         model: tu@glm-5.3-744b-experimental
+        # 2026-12-03 (Owner: „AAB-Aufgaben laufen auf tu@glm-5.3 … und Backup DeepSeek z. B.“):
+        # AAB-Modelle sind GLM / DeepSeek / Qwen 3.8. DeepSeek als erstes Backup (Ganzes
+        # Dokument 24/24 der Referenz, 219 s), Qwen 3.8 als schnelles drittes Glied. Denken je
+        # Glied über thinking_knobs (GLM low, DeepSeek thinking false, Qwen enable_thinking false).
+        backups: [tu@deepseek-v4-vision-exp-284b, tu@qwen-3.8-27b]
         max_tokens: 32768
         thinking: off
   agentos:
@@ -265,7 +270,7 @@ packages:
       # 2026-12-02: `enable_thinking: false` allein ignoriert TU-GLM (wie bei kriterien) → `reasoning_effort: low`.
       # 2026-12-03: auch das war falsch — die Kombination ließ GLM in 4 von 5 Aufrufen lang
       # denken (Messung am Gateway). Jetzt Absicht statt Schalter, siehe strukt2meta.kriterien.
-      stepAabExtract: {temperature: 0.2, model: tu@glm-5.3-744b-experimental, thinking: off}
+      stepAabExtract: {temperature: 0.2, model: tu@glm-5.3-744b-experimental, backups: [tu@deepseek-v4-vision-exp-284b, tu@qwen-3.8-27b], thinking: off}  # AAB-Kette wie strukt2meta.kriterien (Owner 2026-12-03)
       stepLoopFactsheet: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # Orchestrator per-doc assessment — nothink. The per-doc call is a
       # structured classification (does THIS doc cover the criterion?) not deep

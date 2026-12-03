@@ -76,7 +76,7 @@ def test_overlay_blanket_yields_to_catalog_task_pin(monkeypatch, tmp_path):
     assert r.base_url == "https://gw.example/v1"     # overlay endpoint domain
     # blanket backups dropped: the chain comes from the catalog, never the
     # primary itself (2026-12-03: tu@qwen with backup tu@qwen on five boxes)
-    assert "tu@qwen-3.8-27b" in [str(b) for b in r.backups]
+    assert [str(b) for b in r.backups] == ["tu@deepseek-v4-vision-exp-284b", "tu@qwen-3.8-27b"]
     assert all(str(b) != str(r.primary) for b in r.backups)
 
 

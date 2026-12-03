@@ -190,6 +190,7 @@ def test_kette_schickt_je_glied_seinen_schalter(monkeypatch):
                               retry=RetryPolicy(attempts=1))
     text = "".join(llminvoke.stream_llm(config=cfg, prompt="x"))
     assert text == "ok"
-    assert [m for m, _ in gesehen] == ["glm-5.3-744b-experimental", "qwen-3.8-27b"]
+    # AAB-Kette (Owner 2026-12-03): GLM → DeepSeek → Qwen 3.8
+    assert [m for m, _ in gesehen] == ["glm-5.3-744b-experimental", "deepseek-v4-vision-exp-284b"]
     assert gesehen[0][1]["chat_template_kwargs"] == {"reasoning_effort": "low"}      # GLM: Stufe, kein Schalter
-    assert gesehen[1][1]["chat_template_kwargs"] == {"enable_thinking": False}       # Qwen-Backup: sein Schalter
+    assert gesehen[1][1]["chat_template_kwargs"] == {"thinking": False}              # DeepSeek-Backup: sein Schalter
