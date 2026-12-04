@@ -43,17 +43,26 @@ providers:
 # Chat-Oberfläche!), 'audio-tts'/'audio-asr' = Audio-Familie. Canaries/
 # Smokes MÜSSEN nach surface testen — llm-health (healthz) und
 # box-models-form.test (formal) lesen dieses Feld.
+# retired: <datum> + successor: <karte> = Lebenszustand (seit 2026-12-04; vorher
+# nur im Freitext der description). Nie von Hand in Ketten pflegen —
+# `./k.sh models check` (Gateway-Abgleich) und `./k.sh models retire <alt>
+# --to <neu> --yes` (stellt alle Ketten/Overlays um). Gate F8 verbietet
+# Verweise auf ausgemusterte Karten. Modelle stehen NIE im Code.
 models:
   tu@qwen-3.6-35b-vllm:
     context_window: 131072
     max_output_tokens: 64000
     supports_thinking: true
     description: "Qwen 3.6 35B via TU Aqueduct, vLLM-Deployment — DEPRECATED/EINGESTELLT (Owner 2026-11-16: Deployment dauerhaft weg, 'no healthy deployments'). Karte nur noch Referenz; NICHT mehr in Backup-Ketten oder Task-Pins verwenden — Nachfolger tu@qwen-3.8-27b."
+    retired: '2026-12-04'
+    successor: tu@qwen-3.8-27b
   tu@qwen-3.6-35b:
     context_window: 131072
     max_output_tokens: 64000
     supports_thinking: true
-    description: "Qwen 3.6 35B via TU Aqueduct — WIEDER LIVE (verifiziert 2026-10-21: Completion + Streaming OK; war 2026-09-24 bis 10/21 eingestellt/404). Als Primary- oder Backup-Ziel wieder nutzbar."
+    description: "Qwen 3.6 35B via TU Aqueduct — EINGESTELLT (2026-12-03: TU 400 „Unknown public model“, 198 Alarme aus einem strukt2meta-Code-Default; war 2026-10-21 kurz wieder live). Nachfolger tu@qwen-3.8-27b."
+    retired: '2026-12-04'
+    successor: tu@qwen-3.8-27b
   tu@qwen-3.8-27b:
     context_window: 131072
     max_output_tokens: 32768
@@ -93,31 +102,44 @@ models:
     context_window: 131072
     supports_thinking: true
     description: "Qwen 3.6 30B via TU Aqueduct"
+    retired: '2026-12-04'
+    successor: tu@qwen-3.8-27b
   tu@qwen-3.5-397b:
     context_window: 131072
     supports_thinking: true
     description: "Qwen 3.5 397B via TU Aqueduct — DEPRECATED/EINGESTELLT (2026-10-06: aqueduct 400). Karte bleibt als Referenz, nicht mehr aktivierbar. Strukt2meta-Kriterien laufen auf tu@qwen-3.8-27b (Nachfolge-Pin)."
+    retired: '2026-12-04'
+    successor: tu@qwen-3.8-27b
   tu@gemma-4-26b:
     context_window: 262000
     description: "ENTFERNT vom Gateway (Stand 2026-09-25) — nicht mehr verfügbar; Karte nur noch Referenz"
+    retired: '2026-12-04'
+    successor: tu@qwen-3.8-27b
   tu@qwen-coder-30b:
     context_window: 16384
     description: "ENTFERNT vom Gateway (Stand 2026-09-25) — nicht mehr verfügbar; Karte nur noch Referenz"
+    retired: '2026-12-04'
+    successor: tu@qwen-3.8-27b
   tu@mistral-small-3.2-24b:
     context_window: 16384
     description: "ENTFERNT vom Gateway (Stand 2026-09-25) — nicht mehr verfügbar; Karte nur noch Referenz"
+    retired: '2026-12-04'
+    successor: tu@qwen-3.8-27b
   groq@qwen/qwen3-32b:
     context_window: 131072
     max_output_tokens: 32768
     description: "Qwen3 32B via Groq"
+    retired: '2026-12-04'
   groq@moonshotai/kimi-k2-instruct:
     context_window: 131072
     max_output_tokens: 32768
     description: "Kimi K2 Instruct via Groq"
+    retired: '2026-12-04'
   openrouter@google/gemma-3-27b-it:free:
     context_window: 262000
     max_output_tokens: 8192
     description: "Gemma 3 27B IT via OpenRouter (free tier)"
+    retired: '2026-12-04'
   mistral@mistral-small-latest:
     context_window: 32768
     max_output_tokens: 8192
@@ -130,6 +152,7 @@ models:
 # ── Global default profile ─────────────────────────────────────────────
 # The fallback when nothing else is specified. Per-client overrides live in
 # clients.yml / team settings. See ADR 0004 for the full precedence chain.
+    retired: '2026-12-04'
 default:
   # 2026-10-22 (User): hab@DGX Production-Default — Dreier-Messreihe: DGX ttfb
   # 0,5-0,7 s / ~340 chars/s vs. Aqueduct ttfb 20-31 s / Trickle-Bis 19 min.
