@@ -380,37 +380,20 @@ async def astream_response_generator(
                                     delta["reasoning_content"] = rsafe
 
                     if choice.get("finish_reason"):
-                        # The provider is signalling completion. Flush any content
-                        # still held in the leak-repair rolling tail BEFORE we emit
-                        # the finish chunk, otherwise the buffered tail is lost
-                        # (the post-loop flush_tail() only runs when no finish_reason
-                        # was ever sent).
+                        # The provider is signalling completion. The leak-repair rolling
+                        # tail is the END of the text so far — it goes AFTER this chunk's
+                        # own (already flushed) content, in the same delta. Yielding it
+                        # as a separate chunk BEFORE this one swapped the two whenever the
+                        # final upstream chunk carried content (incident 2026-12-05,
+                        # klark0 Prüfbericht: "Ernte" → "Ete … rn", tail before head).
                         tail = leak_repair.flush_tail()
                         if tail:
-                            tail_chunk = {
-                                "id": chunk.get("id", completion_id),
-                                "object": "chat.completion.chunk",
-                                "created": chunk.get("created", created_time),
-                                "model": model_name,
-                                "choices": [{"index": 0, "delta": {"content": tail}}],
-                            }
-                            yield f"data: {json.dumps(tail_chunk)}\n\n"
-                            chunk_count += 1
-                            last_yield_time = time.monotonic()
+                            delta["content"] = (delta.get("content") or "") + tail
                         rtail = reasoning_leak_repair.flush_tail()
                         if rtail:
-                            rtail_chunk = {
-                                "id": chunk.get("id", completion_id),
-                                "object": "chat.completion.chunk",
-                                "created": chunk.get("created", created_time),
-                                "model": model_name,
-                                "choices": [
-                                    {"index": 0, "delta": {"reasoning_content": rtail}}
-                                ],
-                            }
-                            yield f"data: {json.dumps(rtail_chunk)}\n\n"
-                            chunk_count += 1
-                            last_yield_time = time.monotonic()
+                            delta["reasoning_content"] = (delta.get("reasoning_content") or "") + rtail
+                        if tail or rtail:
+                            choice["delta"] = delta
                         sent_finish_reason = True
 
                     # Yield the (possibly repaired) content chunk if it still has something.
