@@ -286,6 +286,10 @@ packages:
       stepPasRoute: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepNeedsContext: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepAbgabeFormalie: {temperature: 0}  # Abgabe-Formalie (entscheide-formalie, Owner 2026-12-07: LLM statt Regex)
+      # System-One-Decision (llminvoke.decide): Rolle jedes Datums im Prüftext (Datums-Glossar) —
+      # die Software vergleicht nur mit den Fakten des Laufs (agentos auditflow/datumsrollen.py).
+      datumsrolle:
+        model: hab@LiquidAI/d1-2B
       stepRetrieve: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
