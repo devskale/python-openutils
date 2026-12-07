@@ -285,6 +285,7 @@ packages:
       stepRoute: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepPasRoute: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepNeedsContext: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepAbgabeFormalie: {temperature: 0}  # Abgabe-Formalie (entscheide-formalie, Owner 2026-12-07: LLM statt Regex)
       stepRetrieve: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
