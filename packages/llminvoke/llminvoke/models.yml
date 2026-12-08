@@ -290,6 +290,10 @@ packages:
       # die Software vergleicht nur mit den Fakten des Laufs (agentos auditflow/datumsrollen.py).
       datumsrolle:
         model: hab@LiquidAI/d1-2B
+      # System-One-Decision: Wer wird im Prüftext als Unterzeichner genannt — bekannter Signaturfund,
+      # Rolle, Zertifikatsbezeichnung oder ein anderer (agentos auditflow/unterzeichner.py).
+      unterzeichner:
+        model: hab@LiquidAI/d1-2B
       stepRetrieve: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
