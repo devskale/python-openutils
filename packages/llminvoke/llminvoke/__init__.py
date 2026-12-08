@@ -1008,12 +1008,16 @@ def _chunk_reasoning(chunk) -> str | None:
 
 
 def _chunk_has_payload(chunk) -> bool:
-    """Erster substanzieller Token? — derselbe Drei-Stellen-Vertrag wie
+    """Erster substanzieller Token? — Werkzeugaufruf-Fragmente und derselbe Drei-Stellen-Vertrag wie
     :func:`_chunk_events`: reasoning an ``chunk.message.reasoning_content``,
     ``chunk.thinking`` oder ``chunk.message.reasoning``; Content an ``chunk.message.content``.
     """
     msg = getattr(chunk, "message", None)
     if isinstance(getattr(msg, "content", None), str) and msg.content:
+        return True
+    # Werkzeugaufruf ohne Text ist eine Antwort (E2E 2026-12-08: der Strom wurde sonst bis zum Ende
+    # nach Text durchsucht, als „empty_response“ verworfen und die Aufrufe gingen verloren).
+    if getattr(msg, "tool_calls_delta", None):
         return True
     return _chunk_reasoning(chunk) is not None
 
