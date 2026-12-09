@@ -134,12 +134,25 @@ def test_carry_never_overrides_fresh_result():
 # ------------------------------------------------------------------ #
 class _Spec:
     def __init__(self, base_url=None, is_builtin=False, enabled=True,
-                 requires_api_key=True, credgoo_service=None):
+                 requires_api_key=True, credgoo_service=None, provider="openai-compat"):
         self.base_url = base_url
         self.is_builtin = is_builtin
         self.enabled = enabled
         self.requires_api_key = requires_api_key
         self.credgoo_service = credgoo_service
+        self.provider = provider
+
+
+class _ListsViaBaseUrl:
+    @classmethod
+    def list_models(cls, api_key=None, base_url=None):
+        return []
+
+
+class _ListsNotViaBaseUrl:
+    @classmethod
+    def list_models(cls, api_key=None, account_id=None):
+        return []
 
 
 def _fleet(monkeypatch, list_impl, keys=None):
@@ -163,6 +176,10 @@ def _fleet(monkeypatch, list_impl, keys=None):
     monkeypatch.setattr("uniinfer.provider_access.list_models_for_provider", fake_list)
     key_map = {"ubugrill-tts": "k-ubu", "dead-svc": "k-dead"} if keys is None else keys
     monkeypatch.setattr("credgoo.get_api_key", lambda service=None, **kw: key_map.get(service))
+    classes = {"openai-compat": _ListsViaBaseUrl, "cloudflare": _ListsNotViaBaseUrl}
+    monkeypatch.setattr(
+        "uniinfer.ProviderFactory.get_provider_class", staticmethod(lambda provider: classes[provider])
+    )
     return calls
 
 
@@ -210,3 +227,23 @@ def test_refresh_custom_aliases_credgoo_outage_skips_member(monkeypatch, caplog)
     assert counts == {"keyless": 1}
     assert calls == [("keyless", "")]
     assert "credgoo 'ubugrill-tts' failed" in caplog.text
+
+
+def test_refresh_custom_aliases_carries_over_addressing_aliases_of_non_listing_providers(monkeypatch, caplog):
+    # clef/cfrun route one Cloudflare model each via base_url and never list — before
+    # 2026-12-09 the sweep (and the lazy route) hit them with a TypeError every day.
+    specs = {
+        "clef": _Spec("https://api.cloudflare.com/client/v4/accounts/x/ai/run/@cf/cloudflare/clef",
+                      provider="cloudflare", credgoo_service="cloudflare"),
+        "ubu": _Spec("http://127.0.0.1:22080/audio/v1", credgoo_service="ubugrill-tts"),
+    }
+    calls = []
+    monkeypatch.setattr("uniinfer.config.instances.get_instances", lambda: specs)
+    monkeypatch.setattr("uniinfer.provider_access.list_models_for_provider", lambda a, t: calls.append(a) or ["m"])
+    monkeypatch.setattr("credgoo.get_api_key", lambda service=None, **kw: "k")
+    classes = {"openai-compat": _ListsViaBaseUrl, "cloudflare": _ListsNotViaBaseUrl}
+    monkeypatch.setattr("uniinfer.ProviderFactory.get_provider_class", staticmethod(lambda p: classes[p]))
+    with caplog.at_level("INFO", logger="generate_models"):
+        counts = gm.refresh_custom_aliases()
+    assert calls == ["ubu"] and counts == {"ubu": 1}
+    assert "clef" in caplog.text and "carried over" in caplog.text and "refetch failed" not in caplog.text

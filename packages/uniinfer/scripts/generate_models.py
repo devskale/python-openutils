@@ -601,16 +601,33 @@ def refresh_custom_aliases(only: set[str] | None = None) -> dict[str, int]:
     passed as the instance's provider key. A dead fleet member is logged and skipped —
     its carried-over catalog entry stays; the sweep never aborts on it.
 
+    Addressing aliases of a provider class whose list_models takes no base_url
+    (CloudflareProvider: clef, cfrun — they route one model each, they never list)
+    are carried over as before, one info line each.
+
     Returns {alias: model_count} for every instance that answered.
     """
+    import inspect
+
+    from uniinfer import ProviderFactory
     from uniinfer.config.instances import get_instances
     from uniinfer.provider_access import list_models_for_provider
+
+    def lists_via_base_url(cls) -> bool:
+        try:
+            params = inspect.signature(cls.list_models).parameters
+        except (TypeError, ValueError):
+            return False
+        return "base_url" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
     counts: dict[str, int] = {}
     for alias, spec in sorted(get_instances().items()):
         if spec.is_builtin or not spec.base_url or not spec.enabled:
             continue
         if only and alias not in only:
+            continue
+        if not lists_via_base_url(ProviderFactory.get_provider_class(spec.provider)):
+            log.info("  %-20s custom   carried over ('%s' lists not via base_url)", alias, spec.provider)
             continue
         api_key = ""
         if spec.requires_api_key:
