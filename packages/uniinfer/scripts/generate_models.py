@@ -588,6 +588,52 @@ def _acquire_run_lock() -> None:
         sys.exit(0)
 
 
+def refresh_custom_aliases(only: set[str] | None = None) -> dict[str, int]:
+    """Refetch every custom (non-builtin) instance that declares its own base_url.
+
+    Until 2026-12-09 the daily sweep only carried custom-alias entries over from the
+    previous catalog and left them to the lazy /v1/models/{alias} route — ubu sat 14
+    days stale until a client happened to call that route. This runs the SAME code
+    path as the lazy refresh (list_models_for_provider → Catalog.upsert_provider), so
+    first_seen/last_seen and the history bookkeeping are identical for both.
+
+    Keys come from credgoo like the built-in sweep's (get_api_key(credgoo_service)),
+    passed as the instance's provider key. A dead fleet member is logged and skipped —
+    its carried-over catalog entry stays; the sweep never aborts on it.
+
+    Returns {alias: model_count} for every instance that answered.
+    """
+    from uniinfer.config.instances import get_instances
+    from uniinfer.provider_access import list_models_for_provider
+
+    counts: dict[str, int] = {}
+    for alias, spec in sorted(get_instances().items()):
+        if spec.is_builtin or not spec.base_url or not spec.enabled:
+            continue
+        if only and alias not in only:
+            continue
+        api_key = ""
+        if spec.requires_api_key:
+            try:
+                from credgoo import get_api_key
+
+                api_key = get_api_key(spec.credgoo_service or alias) or ""
+            except Exception as e:  # noqa: BLE001 — credgoo outage: skip this member, keep sweeping
+                log.warning("  %s: credgoo '%s' failed: %s", alias, spec.credgoo_service or alias, e)
+                continue
+            if not api_key:
+                log.warning("  %s: no API key via credgoo '%s'", alias, spec.credgoo_service or alias)
+                continue
+        try:
+            models_list = list_models_for_provider(alias, api_key)
+        except Exception as e:  # noqa: BLE001 — one dead fleet member must not abort the sweep
+            log.warning("  %-20s custom   refetch failed: %s", alias, e)
+            continue
+        counts[alias] = len(models_list)
+        log.info("  %-20s custom   %6d  (refetched)", alias, len(models_list))
+    return counts
+
+
 def main():
     _acquire_run_lock()
     import argparse
@@ -878,6 +924,18 @@ def main():
     log.info("-" * 36)
     for pid, pdata in sorted(result.items()):
         log.info("%-20s %-8s %6d", pid, pdata["kind"], len(pdata["models"]))
+
+    # Custom-alias (fleet) instances with their own endpoint: refetch them in this sweep
+    # as well — carried-over entries alone age between lazy /v1/models/{alias} calls
+    # (ubu: 14 days stale, 2026-12-09). Runs after write_all so the upsert is the final
+    # state of models.json; a --provider run touches only the named aliases.
+    refreshed = refresh_custom_aliases(only)
+    if refreshed:
+        log.info(
+            "Refetched %d custom-alias instance(s): %s",
+            len(refreshed),
+            ", ".join(f"{a}={n}" for a, n in sorted(refreshed.items())),
+        )
 
     # Capability softprobe — NUR auf Befehl (--softprobe): kostet Zeit (und
     # mit empirischen Verify Requests), gehört nicht in den täglichen

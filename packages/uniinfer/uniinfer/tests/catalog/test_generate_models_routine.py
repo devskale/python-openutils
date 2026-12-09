@@ -126,3 +126,87 @@ def test_carry_never_overrides_fresh_result():
     result = {"groq": {"models": [{"id": "fresh"}]}}
     gm.carry_forward_empty_providers(result, existing, {"groq"})
     assert result["groq"]["models"] == [{"id": "fresh"}]
+
+
+# ------------------------------------------------------------------ #
+# refresh_custom_aliases: fleet instances with their own endpoint aged
+# between lazy /v1/models/{alias} calls (prod 2026-12-09: ubu 14 days stale)
+# ------------------------------------------------------------------ #
+class _Spec:
+    def __init__(self, base_url=None, is_builtin=False, enabled=True,
+                 requires_api_key=True, credgoo_service=None):
+        self.base_url = base_url
+        self.is_builtin = is_builtin
+        self.enabled = enabled
+        self.requires_api_key = requires_api_key
+        self.credgoo_service = credgoo_service
+
+
+def _fleet(monkeypatch, list_impl, keys=None):
+    """Hermetic fleet: two live custom endpoints, one keyless, one disabled,
+    one dead, plus a builtin and a class-default instance that are NOT ours."""
+    specs = {
+        "groq": _Spec(is_builtin=True),
+        "tu": _Spec(base_url=None),
+        "ubu": _Spec("http://127.0.0.1:22080/audio/v1", credgoo_service="ubugrill-tts"),
+        "ubu-old": _Spec("http://127.0.0.1:9/v1", enabled=False),
+        "dead": _Spec("http://127.0.0.1:1/v1", credgoo_service="dead-svc"),
+        "keyless": _Spec("http://127.0.0.1:5/v1", requires_api_key=False),
+    }
+    calls = []
+
+    def fake_list(alias, token):
+        calls.append((alias, token))
+        return list_impl(alias, token)
+
+    monkeypatch.setattr("uniinfer.config.instances.get_instances", lambda: specs)
+    monkeypatch.setattr("uniinfer.provider_access.list_models_for_provider", fake_list)
+    key_map = {"ubugrill-tts": "k-ubu", "dead-svc": "k-dead"} if keys is None else keys
+    monkeypatch.setattr("credgoo.get_api_key", lambda service=None, **kw: key_map.get(service))
+    return calls
+
+
+def test_refresh_custom_aliases_refetches_live_custom_endpoints_only(monkeypatch):
+    calls = _fleet(monkeypatch, lambda alias, token: ["m1", "m2"])
+    counts = gm.refresh_custom_aliases()
+    assert counts == {"dead": 2, "keyless": 2, "ubu": 2}
+    # sorted alias order; the instance's own credgoo key rides as its provider key, keyless → ""
+    assert calls == [("dead", "k-dead"), ("keyless", ""), ("ubu", "k-ubu")]
+
+
+def test_refresh_custom_aliases_dead_member_is_logged_not_raised(monkeypatch, caplog):
+    def list_impl(alias, token):
+        if alias == "dead":
+            raise RuntimeError("connection refused")
+        return ["m1"]
+
+    _fleet(monkeypatch, list_impl)
+    with caplog.at_level("WARNING", logger="generate_models"):
+        counts = gm.refresh_custom_aliases()
+    assert counts == {"keyless": 1, "ubu": 1}
+    assert "dead" in caplog.text and "refetch failed" in caplog.text
+
+
+def test_refresh_custom_aliases_only_scope_and_missing_key(monkeypatch, caplog):
+    calls = _fleet(monkeypatch, lambda alias, token: ["m1"], keys={"ubugrill-tts": "k-ubu", "dead-svc": None})
+    with caplog.at_level("WARNING", logger="generate_models"):
+        counts = gm.refresh_custom_aliases(only={"ubu", "dead"})
+    # only= limits the sweep; a member without a key is skipped loudly, not attempted keyless
+    assert calls == [("ubu", "k-ubu")]
+    assert counts == {"ubu": 1}
+    assert "no API key via credgoo 'dead-svc'" in caplog.text
+
+
+def test_refresh_custom_aliases_credgoo_outage_skips_member(monkeypatch, caplog):
+    calls = _fleet(monkeypatch, lambda alias, token: ["m1"])
+
+    def broken(service=None, **kw):
+        raise ConnectionError("airtable down")
+
+    monkeypatch.setattr("credgoo.get_api_key", broken)
+    with caplog.at_level("WARNING", logger="generate_models"):
+        counts = gm.refresh_custom_aliases()
+    # only the keyless instance survives a credgoo outage; the sweep itself does not raise
+    assert counts == {"keyless": 1}
+    assert calls == [("keyless", "")]
+    assert "credgoo 'ubugrill-tts' failed" in caplog.text
