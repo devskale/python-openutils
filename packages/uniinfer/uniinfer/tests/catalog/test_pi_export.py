@@ -54,3 +54,23 @@ def test_catalog_model_to_pi_mapping():
     assert d["contextWindow"] == 262144
     assert d["cost"] == {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
     assert d["compat"] == {"maxTokensField": "max_tokens"}
+
+
+def test_pi_models_cli_is_deprecated_and_never_writes(tmp_path, monkeypatch, capsys):
+    """`uniinfer --pi-models` must fail loudly and leave models.json untouched.
+
+    models.json has a single writer (modelupdater, pis); the old interactive
+    builder was a second one.
+    """
+    from uniinfer import uniinfer_cli
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("sys.argv", ["uniinfer", "--pi-models"])
+
+    rc = uniinfer_cli.main()
+
+    assert rc == 2
+    assert not (tmp_path / ".pi" / "agent" / "models.json").exists()
+    err = capsys.readouterr().err
+    assert "deprecated" in err
+    assert "modelupdater" in err

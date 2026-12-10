@@ -1,12 +1,19 @@
 """Export accessible uniinfer models into a pi-compatible ``models.json`` entry.
 
+Deprecated since 2026-12-10 (catalog → pi direction): ``~/.pi/agent/models.json``
+has a single writer — ``modelupdater`` in the pis workspace
+(``python -m modelupdater``). The builder functions below are kept for
+import compatibility only; the CLI no longer calls them. The pi → catalog
+direction (``parse_pi_entries``, ``import_pi_metadata``, ``--import-pi``) is
+unaffected.
+
 The uniioai proxy is a *metaprovider* in pi terms: one ``baseUrl``/``apiKey``
 pointing at the proxy, routing to many models via the ``provider@model`` id
 notation (pi's id is what the proxy splits on the first ``@``).
 
-This module builds such an entry from the catalog, mapping ``ModelInfo``
-metadata onto pi's model schema, and merges it into ``~/.pi/agent/models.json``
-(with a backup).
+This module's (deprecated) builder maps ``ModelInfo``
+metadata onto pi's model schema, and merges the entry into
+``~/.pi/agent/models.json`` (with a backup).
 
 pi model schema (the fields pi reads):
 
@@ -123,7 +130,10 @@ _DEFAULT_MAX_TOKENS = 32768
 
 @dataclass
 class PiModel:
-    """A pi model entry ready for serialization."""
+    """A pi model entry ready for serialization.
+
+    Deprecated since 2026-12-10 — kept for import compatibility (see module).
+    """
 
     id: str
     name: str
@@ -208,7 +218,10 @@ _NO_REASONING_EFFORT_PROVIDERS = frozenset({"tu", "tu-staging"})
 
 
 def catalog_model_to_pi(provider: str, model: dict) -> PiModel:
-    """Convert one catalog model dict (nested under a provider) to a PiModel."""
+    """Convert one catalog model dict (nested under a provider) to a PiModel.
+
+    Deprecated since 2026-12-10 — kept for import compatibility (see module).
+    """
     mid = model.get("id", "")
     caps = model.get("capabilities")
     ctx = model.get("context_window") or model.get("contextWindow")
@@ -240,6 +253,8 @@ def accessible_models(
         access_filter: "free" (only free/usable models), "all" (everything),
             or "" (only models with no access info).
         providers: restrict to these provider ids; None = all.
+
+    Deprecated since 2026-12-10 — kept for import compatibility (see module).
 
     A model counts as free if any of:
         - its ``access`` field is "free" (explicitly stamped), or
@@ -274,7 +289,10 @@ def accessible_models(
 def build_provider_entry(
     name: str, base_url: str, api_key: str, models: list[PiModel]
 ) -> dict:
-    """Build a pi provider entry (the metaprovider block)."""
+    """Build a pi provider entry (the metaprovider block).
+
+    Deprecated since 2026-12-10 — kept for import compatibility (see module).
+    """
     return {
         "baseUrl": base_url.rstrip("/"),
         "apiKey": api_key,
@@ -290,6 +308,9 @@ def merge_into_pi_models_json(
     path: Path = DEFAULT_PI_MODELS_JSON,
 ) -> Path:
     """Merge a provider entry into pi's models.json, backing up first.
+
+    Deprecated since 2026-12-10 — kept for import compatibility (see module).
+    Replaces the whole named provider block; nothing in this repo calls it.
 
     Returns the backup path. Creates the file if it doesn't exist.
     """
@@ -309,6 +330,8 @@ def merge_into_pi_models_json(
 
 def parse_selection(spec: str, n: int) -> list[int]:
     """Parse a selection spec like '1,3-5,9' or 'all' into 0-based indices.
+
+    Deprecated since 2026-12-10 — kept for import compatibility (see module).
 
     Args:
         spec: comma/range string, or 'all'.

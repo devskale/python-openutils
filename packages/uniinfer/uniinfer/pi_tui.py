@@ -1,5 +1,9 @@
 """Curses-based hierarchical checkbox selector for picking catalog models.
 
+Deprecated since 2026-12-10: its only caller (``uniinfer --pi-models``) is a
+no-op now — ``~/.pi/agent/models.json`` has a single writer (modelupdater,
+pis). Unused; removal candidate together with the builders in ``pi_export``.
+
 No third-party dependency — uses the stdlib ``curses`` module (macOS/Linux).
 Falls back to a plain number-based prompt when stdin is not a TTY (or curses
 is unavailable, e.g. Windows).

@@ -17,6 +17,19 @@ adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   paralleler Last gemessene Ausreißer sind Messwerte, keine Fehler — jede
   Zeile landet im JSONL.
 
+### Deprecated
+
+- **`--pi-models`** (interaktiver pi-Metaprovider-Builder): No-op mit Exit-Code 2,
+  schreibt `~/.pi/agent/models.json` nicht mehr. Die Datei hat genau einen Writer
+  (One-Writer-Regel): `modelupdater` im pis-Workspace (`python -m modelupdater`
+  zeigt den Plan, `--write --yes` wendet ihn an). `pi_export.py` war seit
+  2026-09-09 unberührt; beim Schreiben hätte der Builder einen ganzen
+  Provider-Block durch die handverlesene Auswahl ersetzt. Betroffen ist nur die
+  Richtung Katalog → pi; `--import-pi` (pi → Katalog-Backfill) bleibt unverändert.
+  Die Builder-Funktionen in `pi_export.py` und das nur von ihm genutzte
+  `pi_tui.py` tragen den Deprecation-Hinweis („since 2026-12-10“) und bleiben für
+  die Import-Kompatibilität bis zur Entfernung beim nächsten Minor.
+
 ## [0.9.28] — 2026-12-03
 
 ### Fixed
