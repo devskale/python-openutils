@@ -211,6 +211,15 @@ packages:
       # (robotni_arq/failure_policy.yaml, Issue stdout-fehlerzeilen-in-klassifikation)
       error_classification:
         model: hab@LiquidAI/d1-2B
+  fakerdocs:
+    # Testdokumente aus Kriterien (fakerdocs.kriterien, 2026-12-11, Owner: „use tu@deepseek“,
+    # „temp 0.7, maxtokens 32k“). Erfundene Inhalte — kein DSGVO-Zwang nötig, tu/hab sind es ohnehin.
+    model: tu@deepseek-v4-vision-exp-284b
+    backups: [hab@qwen3.6-35b]
+    max_tokens: 32000
+    temperature: 0.7
+    thinking: off
+
   md2blank:
     # (2026-10-09) war DOPPELT in dieser Datei — YAML last-wins hatte die
     # tasks fnamer/blank still verworfen; zusammengeführt (einziger Block jetzt).
