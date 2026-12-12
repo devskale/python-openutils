@@ -5,19 +5,19 @@
 ## Tooling
 
 - Python 3.9+, **uv** for package management (not pip)
-- Single dependency: `requests`
+- Single runtime dependency: `requests` (dev: `pytest`)
 
 ## Commands
 
 ```bash
 cd packages/credgoo && uv sync                    # install deps
-cd packages/credgoo && uv run pytest              # all tests
+cd packages/credgoo && uv run pytest              # all tests — run before committing
 cd packages/credgoo && uv run pytest -k "test_name"  # single test
 ```
 
 ## Public API
 
-One function. Import like this:
+Import from the package root (`__init__.py` re-exports `get_api_key`, `setup_backend`, `CredentialStore` and the store helpers):
 
 ```python
 from credgoo import get_api_key
@@ -25,7 +25,9 @@ from credgoo import get_api_key
 
 🚫 **Never** use `from credgoo.credgoo import get_api_key` — that's an internal path.
 
-`get_api_key(service)` returns `str | None`. Always handle `None`.
+`get_api_key(service)` returns `str | None` — silently `None` if credentials are missing; callers must check.
+
+CLI: `uv run credgoo --help` (prints a key to stdout — never paste output into logs, issues or commits).
 
 ## Architecture
 
@@ -39,7 +41,7 @@ Two layers:
   (argparse `main()`) and thin CLI adapters that add prompts/prints and
   delegate to `CredentialStore`.
 
-Backends live in `credgoo/backends/` (`base.py` ABC, `gdrive.py`, `airtable.py`).
+Backends live in `credgoo/backends/` (`base.py` ABC, `gdrive.py`, `airtable.py`, `cfworker.py`).
 `__init__.py` re-exports the public surface, `__main__.py` is the CLI entry.
 
 Flow: `get_api_key()` → `CredentialStore.get()` → cache check → backend
@@ -49,20 +51,18 @@ See [CONTEXT.md](CONTEXT.md) for the domain glossary.
 
 ## Critical Rules
 
-- ✅ **Always** run `uv run pytest` before committing
 - 🚫 **Never** log or print plaintext API keys
 - 🚫 **Never** hardcode credentials in source code
 - 🚫 **Never** change file permissions away from `0o600` on cache/credential files
-- ⚠️ **Ask first** before adding dependencies (this package stays minimal — only `requests`)
+- ⚠️ **Ask first** before adding dependencies (this package stays minimal)
 
 ## Known Footguns
 
-- `decrypt_key()` strips an 8-char IV from the front — this must match the Apps Script's `robustEncrypt()` IV logic exactly
+- `_decrypt_key()` (`backends/gdrive.py`) strips an 8-char IV from the front — this must match the Apps Script's `robustEncrypt()` (`appscript/code.gs`) IV logic exactly
 - Cache file is `api_keys.json` (JSON), credentials file is `credgoo.txt` (also JSON despite the extension) — don't confuse them
-- `--setup` requires a TTY; it will fail with "non-interactive mode" in CI/pipes
-- `get_api_key()` silently returns `None` if credentials are missing — callers must check
+- `--setup-backend` requires a TTY (`sys.stdin.isatty()` check) — it fails in CI/pipes
 
-## Common Service Names
+## Service Names
 
-`openai`, `groq`, `gemini`, `anthropic`, `mistral`, `openrouter`, `cloudflare`,
-`cohere`, `huggingface`, `sambanova`, `moonshot`, `upstage`, `chutes`, `tu`
+Not listed here — the backend is the source: `uv run credgoo --list` (names only).
+Which name a provider uses: its `CREDGOO_SERVICE` constant in `uniinfer/providers/`.

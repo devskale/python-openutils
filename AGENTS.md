@@ -12,7 +12,7 @@
 ## Consumers
 
 - python-utils importiert llminvoke/uniinfer/credgoo via **git URL** von GitHub (nie lokaler Pfad, nie PyPI)
-- klark0 spricht den uniinfer-Proxy via `/api/ai/uniinfer/stream` (Frontend-Verbrauch: klark0 `lib/ai/` — siehe [`../klark0/AGENTS.md`](../klark0/AGENTS.md))
+- klark0 spricht das Gateway (uniinfer-Proxy) über seine Route `/api/ai/chat/stream` (Frontend-Verbrauch: klark0 `lib/ai/` — siehe [`../klark0/AGENTS.md`](../klark0/AGENTS.md))
 - External install: `uv pip install -r https://skale.dev/credgoo` / `uniinfer`
 
 ## Critical Rules
@@ -26,7 +26,7 @@
 Nach Änderungen an einem Package:
 
 1. Commit + push auf `main` (python-openutils)
-2. Vom Metarepo: `./k.sh deps bump <pkg>` (enuminiert Locks, `-P`'t alle internen Packages + `--refresh`, Producer + alle Consumer), dann `python-utils` auf `dev` pushen
+2. Vom Metarepo: `./k.sh deps bump <pkg>` (enumeriert Locks, `-P`'t alle internen Packages + `--refresh`, Producer + alle Consumer), dann `python-utils` auf `dev` pushen
 
 Version in `pyproject.toml`: patch `0.1.5→0.1.6` (default) / minor `0.1.5→0.2.0`. **Die komplette Kette** (inkl. dependents) macht `./k.sh deps release <pkg>` — nie hand-gerollt. uv-Cache-Interna (silent no-op, single-commit-unification, `--refresh`-Semantik) kanonisch: [`../docs/dependency-bumps.md`](../docs/dependency-bumps.md) — **vor jedem Bump lesen**.
 
@@ -41,7 +41,7 @@ Version in `pyproject.toml`: patch `0.1.5→0.1.6` (default) / minor `0.1.5→0.
 ```bash
 ssh amd 'systemctl cat uniioai-proxy | grep ExecStart'        # Backend-Port (uvicorn)
 ssh amd 'sudo nginx -T | grep -B3 -A8 "server_name.*uniinfer"' # öffentlicher TLS-Vhost
-./scripts/lib/repos                                            # Registry: server amd in repos.yml
+../scripts/lib/repos server amd note                           # Registry: server amd in repos.yml (Metarepo)
 ```
 
 Deploy einer uniinfer-Änderung:
@@ -50,13 +50,15 @@ Deploy einer uniinfer-Änderung:
 ssh amd 'cd code/python-openutils/packages/uniinfer && ./deploy.sh --all-extras'
 # ⚠️ Immer --all-extras auf amd: bare ./deploy.sh strippt die optionalen Provider-SDKs
 #    (anthropic, gemini, mistral, …) aus der venv — diese Provider brechen dann live.
+# deploy.sh = pull → frozen sync → pytest-Gate → restart (einziger Weg; nie von Hand
+# `systemctl restart`). Schalter: ./deploy.sh --help
 ```
 
-Verwandte Units auf amd: `uniioai-proxy.service` (always-on), `uniioai-models-refresh.timer` (täglicher Model-List-Refresh).
+Verwandte Units auf amd: `uniioai-proxy.service` (always-on) und die Timer unter `packages/uniinfer/deploy/` (Model-List-Refresh, Verify).
 
 ### 2. Consumer-Apps (python-utils)
 
-Pickup neuer Versionen läuft über die gepinnten `uv.lock`s (git URL) — Rollout auf Hosts (`deployto` → `uvinit.sh`) **nur auf explizite Anfrage**, nie automatisch.
+Pickup neuer Versionen läuft über die gepinnten `uv.lock`s (git URL) — Rollout auf Hosts über `./k.sh run python-utils::<env>` vom Metarepo (verified; nie von Hand pull + sync + restart) — **nur auf explizite Anfrage**, nie automatisch.
 
 ## Package-Docs
 

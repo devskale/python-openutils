@@ -16,7 +16,7 @@ Canonical: [CONTEXT.md](CONTEXT.md) §Identity.
 ## Stack
 
 - Python 3.9+, **uv** for package management (not pip)
-- Formatting: black (line-length 88), isort (profile: black), ruff
+- Formatting: black (line-length 88), isort (profile: black), ruff — not project dependencies, run via `uvx`
 - Tests: pytest with unittest.mock
 - Proxy: FastAPI + uvicorn
 
@@ -29,12 +29,11 @@ uv sync --extra all                        # install all optional provider deps
 uv run pytest                              # all tests
 uv run pytest uniinfer/tests/auth          # domain dir
 uv run pytest uniinfer/tests/auth/test_auth.py  # single file
-uv run pytest -k "test_token_validation"   # by keyword
-uv run pytest -v --cov=uniinfer --cov-report=term-missing  # with coverage
+uv run pytest -k "<keyword>"               # by keyword
 
-uv run black .                             # format
-uv run isort .                             # sort imports
-uv run ruff check . --fix                  # lint + auto-fix
+uvx black .                                # format   (black/isort/ruff are not in uv.lock)
+uvx isort --profile black .                # sort imports
+uvx ruff check . --fix                     # lint + auto-fix
 
 uv build                                   # build package
 uv run python3 scripts/generate_models.py  # regenerate models.json
@@ -42,7 +41,7 @@ uv run python3 scripts/generate_models.py  # regenerate models.json
 
 ## Deployment (Production)
 
-Proxy runs as **systemd service** on `amd-1`. **Never hardcode the port here —
+Proxy runs as **systemd system unit** on `amd`. **Never hardcode the port here —
 discover it from the live config:**
 
 ```bash
@@ -52,15 +51,23 @@ ssh amd 'sudo nginx -T | grep -B3 -A8 "server_name.*uniinfer"'  # public exposur
 
 ```bash
 sudo systemctl status uniioai-proxy
-sudo systemctl restart uniioai-proxy
 sudo journalctl -u uniioai-proxy -f        # live logs
 curl -s http://localhost:<port-from-unit>/v1/system/version  # health check
 ```
 
-After pushing to `main`: `cd /home/ubuntu/code/python-openutils && git pull && cd packages/uniinfer && uv sync --all-extras && sudo systemctl restart uniioai-proxy`
+Deploy after pushing to `main` — the ONLY path, never a hand-rolled
+`git pull` + `uv sync` + `systemctl restart`:
 
-> Bare `uv sync` = lean base-only und strippt die optionalen Provider-SDKs.
-> Production (amd) immer `--all-extras` (oder `./deploy.sh --all-extras`).
+```bash
+ssh amd 'cd code/python-openutils/packages/uniinfer && ./deploy.sh --all-extras'
+```
+
+`deploy.sh` = pull → frozen sync → **pytest gate** → restart; red tests abort
+and the service keeps running the previous code (contract guarded by the
+metarepo gate `uniinfer-deploy-gate.test`). Options: `./deploy.sh --help`.
+
+> Bare `./deploy.sh` / bare `uv sync` = lean base-only und strippt die
+> optionalen Provider-SDKs. Production (amd) immer `--all-extras`.
 > **Runtime-Config auf Serving-Boxen ist Operator-Intent.** Die `.env` der
 > Service-Units (z.B. amd: `TU_TRANSPORT_RETRIES=0` = lean relay — der Client
 > macht seine eigenen Retries, der Proxy relaisiert nur) ist bewusst gesetzt.
@@ -68,13 +75,13 @@ After pushing to `main`: `cd /home/ubuntu/code/python-openutils && git pull && c
 > in der `.env` selbst.
 
 | Key | Value |
-|-----|-------|
+|-----|-----|
 | Service file | `/etc/systemd/system/uniioai-proxy.service` |
 | Working dir | `/home/ubuntu/code/python-openutils/packages/uniinfer` |
 | Binary | `.venv/bin/python .venv/bin/uniioai-proxy --port <quoted from systemd unit>` |
-| Config | `.env` (`PROXYHOST`, `PROXY_PORT`, optional test/legacy `PROXY_KEY`) — gitignored; production auth files: `~/.config/uniinfer/auth_tokens.allow` + `.meta.json` |
-| Models refresh | `uniioai-models-refresh.timer` daily at 04:00 UTC |
-| Ops probes | via `ssh amd 'curl -s -w "\n%{http_code}\n" http://127.0.0.1:8124/v1/models'` — die Public-URL von außen maskiert Service-Tod als HTTP 000; HTTP-Code ansehen, bevor Output in einen JSON-Parser geht |
+| Config | `.env` (gitignored); production auth files: `~/.config/uniinfer/auth_tokens.allow` + `auth_tokens.meta.json`. `PROXYHOST`/`PROXY_PORT`/`PROXY_KEY` are read only by the testsuite (`testsuite/_proxy_common.py`) and examples, not by the proxy |
+| Timers | `deploy/uniioai-models-refresh.timer` (daily model refresh), `deploy/uniioai-models-verify.timer` — schedule: `OnCalendar` in the unit files |
+| Ops probes | via `ssh amd 'curl -s -w "\n%{http_code}\n" http://127.0.0.1:<port-from-unit>/v1/models'` — die Public-URL von außen maskiert Service-Tod als HTTP 000; HTTP-Code ansehen, bevor Output in einen JSON-Parser geht |
 
 ### TU upstream — observed behavior & knob decisions (2026-09-30)
 
@@ -121,14 +128,15 @@ requests. Cooldown suppresses re-alerts mid-incident.
 | `UNIINFER_RELIABILITY_NTFY` | unset | ntfy topic (or full https URL) for push alerts |
 | `UNIINFER_RELIABILITY_NTFY_TOKEN` | unset | access token (`tk_…`) for account-reserved topics (Bearer auth) |
 | `UNIINFER_RELIABILITY_DISABLED` | unset | `1` = detection off |
-| `UNIINFER_RELIABILITY_WEDGE_MIN` / `_WEDGE_WINDOW_S` | 3 / 1800 | wedge-burst sensitivity |
-| `UNIINFER_RELIABILITY_COOLDOWN_S` | 1800 | re-alert interval while degraded |
+
+Every threshold above is env-tunable (`UNIINFER_RELIABILITY_*`); names and
+defaults live in `_config()` in `proxy_services/reliability.py` — read them there.
 
 Without WEBHOOK/NTFY configured it runs log-only (journal WARNING —
 `journalctl -u uniioai-proxy | grep reliability`). Channel wiring test:
 `POST /debug/reliability/test` (proxy bearer auth).
 
-> **Naming:** the `uniioai-proxy` **command/service** runs the `uniinfer.proxy_app:main` **module** (renamed from `uniioai_proxy.py`; the command + logger name `uniioai_proxy` are intentionally kept). See [ARCHITECTURE.md](ARCHITECTURE.md#naming).
+> **Naming:** the `uniioai-proxy` **command/service** runs the `uniinfer.proxy_app:main` **module** (renamed from `uniioai_proxy.py`; the command + logger name `uniioai_proxy` are intentionally kept). See [ARCHITECTURE.md](ARCHITECTURE.md) §Naming.
 
 ## Proxy Auth Token
 
@@ -168,7 +176,8 @@ Legacy allowlist-only tokens remain valid until revoked.
 | `docs/integration.md` | How to integrate: Python module + uniioai proxy API + agent discovery |
 | `docs/debugging.md` | Log-Forensik, bekannte Fehlerbilder |
 | `docs/issues.md` | Historisch: GLM-5.2-Vorfall — NEUE Issues → Metarepo-Kanban |
-| `docs/allocator-and-ratelimit-decisions.md` | AIMD-Rate-Limit-Entscheidungen |
+| `docs/allocator-and-ratelimit-decisions.md` | Memory-/Allocator-Forensik, HTTP/2-Fix, Rate-Limiting = transparentes 429 (Limiter entfernt) |
+| `docs/agentic-contracts.md` | Maschinenstabile Zusagen des Proxys an Agenten |
 | `notes.md` | Datierte Findings (append-only; implementierte → Statuszeile) |
 | `CHANGELOG.md` | Release-Historie |
 
@@ -179,12 +188,11 @@ verweist. `ARCHITECTURE.md` führt die Modul-Listen als Tabellen mit Ownership
 
 ## Code Style
 
-- PEP 8, enforced by black + isort + ruff (see config in files)
+- PEP 8; black (line-length 88) + isort (profile black) + ruff — no tool config in `pyproject.toml`, pass the options on the command line
 - **No comments** unless explicitly requested
 - Docstrings required for all public functions/classes/modules (Google style)
 - Type hints on all public APIs
 - Imports: absolute from package root, grouped stdlib → third-party → local
-- Error handling: use `map_provider_error()` from `uniinfer/errors.py`
 
 ## Testing
 
@@ -196,9 +204,8 @@ verweist. `ARCHITECTURE.md` führt die Modul-Listen als Tabellen mit Ownership
 ## Model Catalog
 
 - `list_models()` returns `list[ModelInfo]` — `ModelInfo.__str__` returns `id`, `__eq__` matches strings
-- Fix model types in `uniinfer/models/type_overrides.json`
-- Regenerate: `uv run python3 scripts/generate_models.py`
-- Auto-managed: `_model_history.json` (first_seen), `_speed_results.json` (speed tests)
+- Fix model types in `uniinfer/models/type_overrides.json` (gitignored live file; tracked seed: `type_overrides.default.json`)
+- Auto-managed, gitignored: `_model_history.json` (first_seen), `_speed_results.json` (speed tests)
 
 ## Provider Implementation
 
@@ -209,8 +216,7 @@ verweist. `ARCHITECTURE.md` führt die Modul-Listen als Tabellen mit Ownership
 - `uniinfer/proxy_services/discovery.py` — progressive agent discovery: `/v1` manifest, public `/v1/providers` summaries, and `/v1/models?fields=` projection. Local/catalog reads only; never exposes `base_url` or credgoo identities.
 - `uniinfer/proxy_services/token_registry.py` — operator token registry: hashed allowlist entries plus names, TTLs, and provider scopes; `scripts/unii-token.py` is the CLI.
 - `uniinfer/proxy_app.py` — the FastAPI app + `main()` entry point (renamed from `uniioai_proxy.py`).
-- `uniinfer/core.py` — data classes: `ChatCompletionRequest` (with typed `reasoning_effort: Literal["none","minimal","low","medium","high"]`), `ChatProvider`, `ModelInfo`.
-- `uniinfer/ratelimit.py` — adaptive per-(provider,model) AIMD limiter (TU).
+- `uniinfer/core.py` — data classes: `ChatCompletionRequest` (with typed `reasoning_effort: ReasoningEffort` = `Literal["none","minimal","low","medium","high"]`), `ChatProvider`, `ModelInfo`.
 - Provider limits: `uniinfer/config/provider_limits.json` → baked into `PROVIDER_CONFIGS[*].free_tier_limits`, served at `/v1/system/provider-limits`.
 - Live testsuite: `testsuite/run.sh` (smoke/details/perf) + `scripts/test_cli.sh`, `scripts/test_proxy.sh`.
 
@@ -261,7 +267,7 @@ name and how the model id is spelled.
 ## Boundaries
 
 - ✅ Always run tests + lint before committing
-- ✅ Use `map_provider_error()` for all provider error handling
+- ✅ Use `map_provider_error()` (`uniinfer/errors.py`) for all provider error handling
 - ✅ Maintain OpenAI-compatible response formats
 - ✅ New surfaces = normalizations for all providers (see §Identity) — never
       passthrough-only for native backends
@@ -273,46 +279,23 @@ name and how the model id is spelled.
 
 ## Version Updates
 
-- **Minor** (default): increment patch (`0.3.5` → `0.3.6`)
-- **Major**: increment minor, reset patch (`0.3.5` → `0.4.0`)
+Default = patch bump (`0.3.5` → `0.3.6`); the chain incl. dependents runs via
+`./k.sh deps release uniinfer` from the metarepo — see [../../AGENTS.md](../../AGENTS.md) §Version Bumps.
 
-## Adaptive Rate Limiting
+## Rate limiting — transparent 429 (no local limiter)
 
-TU enforces a **self-tuning AIMD** rate limit (`uniinfer/ratelimit.py`),
-keyed per `(provider, model). It does **not** trust the provider's advertised
-limit (TU says "25/min" but the real ceiling is far lower, especially for
-heavy models like `glm-5.2-744b-preview`).
-
-- On a 429 it halves the estimate, applies an exponential cooldown, and
-  **retries** the call (so clients rarely see a 429).
-- On success (after a stable period) it nudges the estimate up.
-- **Daily re-challenge**: restores the ceiling and probes higher, so a silent
-  25 → 100 → 1000/min upgrade is discovered automatically.
-- Learned limits persist to `_rate_limits.json` (gitignored) across restarts.
-- Production TU (`tu`) and TU Staging (`tu-staging`) have **separate**
-  limiters (distinct backends).
-- **Observability**: `GET /v1/system/rate-limits` returns the live per-(provider,
-  model) state — learned rpm, ceiling, active cooldown, 429 streak, last
-  re-challenge. Public/read-only.
-
-Env vars (all optional):
-
-| Var | Default | Meaning |
-|-----|---------|---------|
-| `UNIINFER_RATE_LIMIT_DEFAULT` | 25 | initial rpm estimate |
-| `UNIINFER_RATE_LIMIT_MIN` | 0.5 | floor (never fully stalls) |
-| `UNIINFER_RATE_LIMIT_CEILING` | 1000 | hard cap additive-increase won't pass |
-| `UNIINFER_RATE_LIMIT_WINDOW` | 60 | sliding-window size (seconds) |
-| `UNIINFER_RATE_LIMIT_RECHALLENGE_HOURS` | 24 | re-challenge interval |
-| `UNIINFER_RATE_LIMIT_PERSIST` | `_rate_limits.json` | state file (empty = disable) |
-
-The config.json `tu_rate_limit_per_minute` still seeds the initial estimate.
+The adaptive AIMD limiter is gone: `uniinfer/ratelimit.py`, its
+`UNIINFER_RATE_LIMIT_*` env vars, `_rate_limits.json` and the
+`/v1/system/rate-limits` endpoint were deleted (0.8.38). Upstream 429s are
+relayed to the caller immediately; the only local knob is the opt-in TU budget
+`TU_RATE_LIMIT_PER_MIN` (`providers/tu.py`, unset = off — see the knob table
+above). Decisions and history: [docs/allocator-and-ratelimit-decisions.md](docs/allocator-and-ratelimit-decisions.md) §4.
 
 ## Known Footguns
 
 - **Thinking models need `max_tokens` ≫ 1–2k** — Qwen3.x / GLM-5.x / Claude extended-thinking consume the token budget on reasoning *before* the visible answer. A too-low cap yields empty / truncated output that looks like a model bug. Defaults in the smoke router (`4096`), the Anthropic provider (`8192`), and the CLI speedtest (`4096`) are set for this reason; the proxy chat path defaults to `32768`. Always pass a generous `max_tokens` when exercising thinking models.
 - A gateway token contains `@`, but the delimiter only marks the legacy combined shape — both halves are opaque identity material, not upstream credentials
 - `ModelInfo` equality matches strings — `model_info == "gpt-4"` works but is easy to miss
-- Ollama models are addressed as `ollama@<model>` (split on first `@`); a bare id or `:` separator won't route — see "Ollama provider" above. Ollama also bypasses proxy auth — don't assume all endpoints require auth in tests
+- Ollama: model id spelling — see "Ollama provider" above. Ollama also bypasses proxy auth — don't assume all endpoints require auth in tests
 - Provider metadata richness varies widely — see `docs/models.md` for the matrix
 - Reasoning models (TU/vLLM) may return `reasoning_content` in the assistant message
