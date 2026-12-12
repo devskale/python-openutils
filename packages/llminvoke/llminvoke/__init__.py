@@ -230,11 +230,13 @@ _openai_clients: dict[tuple[type, str, str], object] = {}
 
 def _get_openai_client(base_url: str, bearer: str | None):
     """Return a cached sync OpenAI client per ``(OpenAI class, base_url, bearer)``."""
-    import httpx
-    from openai import OpenAI
+    # Timeout aus dem SDK selbst: es ist der Typ der HTTP-Bibliothek, auf der das SDK läuft. Ein
+    # httpx.Timeout lehnt ein SDK auf httpx2 ab („Invalid timeout … got httpx.Timeout“, 2026-12-11) —
+    # jeder Aufruf kam dann leer zurück.
+    from openai import OpenAI, Timeout
 
     api_key = bearer or "missing"
-    timeout = httpx.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0)
+    timeout = Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0)
     # Test mocks (MagicMock / lambdas) expect fresh instantiation per patched call.
     if not isinstance(OpenAI, type) or getattr(OpenAI, "__module__", "").startswith("unittest.mock"):
         return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
