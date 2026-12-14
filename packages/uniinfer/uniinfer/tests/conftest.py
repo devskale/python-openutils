@@ -13,6 +13,13 @@ import threading
 import time
 from unittest.mock import MagicMock
 
+import dotenv
+
+# Die Suite liest keine .env: uniinfer_cli lädt beim Import die .env des Arbeitsverzeichnisses mit
+# override=True. Auf einer Box mit echter .env (amd) überschrieb das die Umgebung aller späteren Tests
+# (12 rote Tests im Deploy-Gate, 2026-12-14); hier ohne .env fiel es nicht auf.
+dotenv.load_dotenv = lambda *a, **k: False
+
 import pytest
 from fastapi.testclient import TestClient
 
