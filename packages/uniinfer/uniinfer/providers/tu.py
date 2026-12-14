@@ -17,6 +17,7 @@ from ..core import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, C
 from ..errors import map_provider_error, UniInferError, RateLimitError
 from ..config.providers import get_nothink_prompt_pin_models
 from ..logging_utils import log_raw_response
+from .model_group_info import apply_model_info, fetch_model_group_info
 
 logger = logging.getLogger(__name__)
 
@@ -394,6 +395,7 @@ class TUProvider(ChatProvider):
     # dead attempt consumed no tokens. Without this flag the empty answer is
     # relayed as-is, which to an agent looks like a model bug.
     EMPTY_COMPLETION_RETRIES = 1
+    MODEL_GROUP_INFO = True
 
     def __init__(self, api_key: str | None = None, base_url: str | None = None, supports_reasoning_effort: bool = False):
         """Initialize the TU provider.
@@ -1311,11 +1313,17 @@ class TUProvider(ChatProvider):
             )
             if response.status_code == 200:
                 data = response.json()
+                group_info = (
+                    fetch_model_group_info(base_url, api_key)
+                    if cls.MODEL_GROUP_INFO
+                    else {}
+                )
                 results = []
                 for model in data.get("data", []):
                     mid = model["id"]
                     m = ModelInfo(id=mid, owned_by=model.get("owned_by"), created=model.get("created"), access="granted", raw=model)
                     m.type = m.derive_type()
+                    apply_model_info(m, group_info.get(mid))
                     results.append(m)
                 return results
         except Exception:

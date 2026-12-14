@@ -104,3 +104,47 @@ The `api` field + `baseUrl` tell us exactly how:
 
 Each is a separate provider subclass; the OpenAI-compatible `opencode` provider
 only covers `openai-completions`.
+
+---
+
+## 2026-12-14 — TU Aqueduct: real model metadata lives on `/model_group/info`
+
+> **Status: implemented** — `providers/model_group_info.py`; `TUProvider`
+> sets `MODEL_GROUP_INFO = True` (opt-in on `OpenAICompatibleChatProvider`).
+
+### Background
+
+`/v1/models` on Aqueduct (TU Wien's gateway, open source:
+TU-Wien-dataLAB/aqueduct, a LiteLLM router front-end) returns `id`, `object`,
+`created`, `owned_by` only — so far the TU catalog was id-only, and the pis
+registry carried hand-curated limits for two models. Aqueduct's source shows a
+second route, `GET /model_group/info` (beside `/v1`, token-authenticated): one
+`{model_group, model_name, model_info}` entry per model, with `max_input_tokens`
+derived from the router config's `max_tokens`. Its docstring: clients should
+"read token limits and capabilities directly from the gateway instead of
+guessing from bundled model catalogs".
+
+### Live findings (generator run, `--provider tu`, key via credgoo)
+
+| Model | `mode` → type | context | max output | `supports_vision` |
+|---|---|---:|---:|---|
+| `d1-3b` | chat | 32768 | — | false |
+| `deepseek-v4-vision-exp-284b` | chat | 393216 | 65536 | true |
+| `qwen-3.8-27b` | chat | 262144 | 65536 | true |
+| `glm-5.3-744b-experimental` | chat | 262144 | 65536 | false |
+| `qwen3-embedding-4b` | embedding → embed | 4096 | — | false |
+| `kokoro`, `voxtral-4b-tts`, `piper-thorsten` | audio_speech → tts | — | — | — |
+| `whisper-large` | audio_transcriptions → stt | — | — | — |
+| `z-image-turbo` | image_generation → image | — | — | — |
+| `qwen-image-2-1-turbo` | (no block) | — | — | — |
+
+Against the hand-curated pis registry of that day: the two pinned context
+windows (393216 / 262144) are confirmed; `max_output` 65536, `qwen-3.8-27b`
+(262144, vision) and `d1-3b` (32768 — a quarter of the default 131072 the
+registry fell back to) were unknown there.
+
+### Not declared by the gateway (TU router config, 2026-12-14)
+
+`supports_function_calling`, `supports_reasoning`, thinking levels, pricing.
+Those stay outside `/model_group/info`; the normalizer reads them as soon as
+the router config sets them, and nothing is fabricated until then.

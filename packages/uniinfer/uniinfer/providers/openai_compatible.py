@@ -9,6 +9,7 @@ import requests
 from ..core import REASONING_OFF, ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ChatProvider, ModelInfo
 from ..errors import RateLimitError, UniInferError, map_provider_error
 from ..logging_utils import audit_stream_open, capture_upstream_error
+from .model_group_info import apply_model_info, fetch_model_group_info
 
 _MODEL_DEFAULTS: dict[str, dict[str, Any]] | None = None
 _MODEL_DEFAULTS_PATH = Path(__file__).resolve().parent.parent / "models" / "model_defaults.json"
@@ -271,6 +272,7 @@ class OpenAICompatibleChatProvider(ChatProvider):
     # backends), list content is flattened to a string (image parts dropped) —
     # the legacy behaviour. Set True on vision-capable gateways (Kilo, OpenCode).
     PRESERVE_MULTIMODAL: bool = False
+    MODEL_GROUP_INFO: bool = False
 
     def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None, **kwargs):
         super().__init__(api_key, **kwargs)
@@ -341,9 +343,18 @@ class OpenAICompatibleChatProvider(ChatProvider):
     @classmethod
     def list_models(cls, api_key: Optional[str] = None, base_url: Optional[str] = None) -> list[ModelInfo]:
         key = cls._resolve_api_key(api_key)
-        url = cls._models_url(base_url or cls.BASE_URL)
-        entries = cls._fetch_entries(key, url)
-        return [cls._model_info(e) for e in entries if isinstance(e, dict)]
+        root = base_url or cls.BASE_URL
+        entries = cls._fetch_entries(key, cls._models_url(root))
+        group_info = (
+            fetch_model_group_info(root, key, cls._extra_request_headers())
+            if cls.MODEL_GROUP_INFO
+            else {}
+        )
+        return [
+            apply_model_info(cls._model_info(e), group_info.get(e.get("id")))
+            for e in entries
+            if isinstance(e, dict)
+        ]
 
     def _flatten_messages(self, messages: list[ChatMessage]) -> list[dict[str, Any]]:
         flattened_messages = []

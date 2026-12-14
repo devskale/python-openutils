@@ -82,7 +82,8 @@ Sources for the `dimensions` field:
 | **Groq** | ✅ | — | — | — | — | — |
 | **Cohere** | ✅ | — | — | — | — | — |
 | **Ollama** | — | — | — | — | — | ✅ dimensions via `/api/show` |
-| OpenAI, NGC, StepFun, Upstage, InternLM, Chutes, Cloudflare, HuggingFace, TU | bare (id only) | | | | | |
+| **TU (Aqueduct)** | ✅ via `/model_group/info` | ✅ | ✅ | ✅ `supports_*` flags as the router declares them (live: vision only) | — | — |
+| OpenAI, NGC, StepFun, Upstage, InternLM, Chutes, Cloudflare, HuggingFace | bare (id only) | | | | | |
 
 ## Metadata reliability & access truth
 

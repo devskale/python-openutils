@@ -268,6 +268,8 @@ Austrian academic provider. Chat + Embed + TTS + STT. · 🧠 ✅ · 👁️ ❌
 
 `/v1/models` returns **aliases** only (`owned_by: aqueduct`), e.g. `qwen-3.6-35b`, `glm-5.2-744b-preview`, `gemma-4-e2b-it`. The alias→upstream mapping is configured in the Aqueduct admin UI and is **not exposed by the public API**. Per the [Aqueduct models docs](https://tu-wien-datalab.github.io/aqueduct/user-guide/models/), "the underlying model of an alias can change" — aliases are intentionally stable names, not repo identifiers.
 
+Limits and capability flags come from Aqueduct's LiteLLM-style `GET /model_group/info` (TU sets `MODEL_GROUP_INFO`, see `providers/model_group_info.py`); `/v1/models` itself stays id-only.
+
 To recover the actual underlying model id (e.g. to find the Hugging Face repo), issue a chat completion and read the `model` field in the response — vLLM echoes back the real served model path:
 
 ```bash
