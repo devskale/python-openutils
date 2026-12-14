@@ -231,6 +231,15 @@ packages:
         backups: [hab@qwen3.6-35b]  # 2026-12-03 (Owner: jede Kette ein Zweitmodell) — erbte sonst tu@qwen = sich selbst
       blank:
         model: hab@qwen3.6-35b
+      # Angaben finden und einordnen (md2blank/kategorien.py, 2026-12-14): das Sprachmodell sammelt nur
+      # Kandidaten (gemessen: hab@qwen3.6-35b, tu@qwen-3.8-27b und tu@deepseek gleich gut, 0,6 s je Aufruf),
+      # das Entscheidungsmodell ordnet jede Fundstelle ein (tu@d1-3b spricht den Decision-Weg nicht).
+      sammeln:
+        model: tu@qwen-3.8-27b
+        backups: [hab@qwen3.6-35b]
+        temperature: 0
+      einordnen:
+        model: hab@LiquidAI/d1-2B
 
   strukt2meta:
     # Modus-Defaults (User 2026-11-02): A-Verzeichnis (AAB-Analyse, offene
