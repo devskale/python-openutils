@@ -2307,7 +2307,7 @@ wheels = [
 
 [[package]]
 name = "mistralai"
-version = "3.11.0"
+version = "3.12.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -2329,9 +2329,9 @@ dependencies = [
     { name = "python-dateutil", version = "4.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "typing-inspection", version = "0.4.5", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/e5/ee9b76a5dcbbe17bfa755388ecc04cb828734e5448f19ad5e8aebeaa822a/mistralai-3.11.0.tar.gz", hash = "sha256:71404c50ce1381008d9f07fa256d5195bb5115085ec32e20c667efcce78f178e", size = 798337, upload-time = "2026-12-01T21:52:13.16Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/bf/f2e83c62da0c71a07529ce39bed1f504d4762aa83de988433b14b363d641/mistralai-3.12.0.tar.gz", hash = "sha256:4f636557729ce8479863f50d2ae8cd49b7452107d728af2d89d5b6e5105fbd44", size = 817091, upload-time = "2026-12-14T15:10:42.91Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/61/54/c6561a47ea082ac3b43f14bed3da94c56760a02e974388fb3bc2b4d59ea4/mistralai-3.11.0-py3-none-any.whl", hash = "sha256:979d7136fb78fcfd63d30468af7af373bb9c6902ec6dd5e1ff069168a2de32c1", size = 1954923, upload-time = "2026-12-01T21:52:11.314Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/af/7394217203bf72457410b5287e0d4e606b6ed6df2dc9d8c28a67a596432e/mistralai-3.12.0-py3-none-any.whl", hash = "sha256:c3769f2ce8174b4933c843865de24bf4df5a2ee1bbb0d9dc65955c24fe6a20f1", size = 1985943, upload-time = "2026-12-14T15:10:41.042Z" },
 ]
 
 [[package]]
@@ -2359,7 +2359,7 @@ wheels = [
 
 [[package]]
 name = "openai"
-version = "3.68.0"
+version = "3.69.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -2379,9 +2379,9 @@ dependencies = [
     { name = "sniffio" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/77/d50158769fc3c645b55c50c9eb9d35e958b3fe13f1869ccf5144dcc5ad86/openai-3.68.0.tar.gz", hash = "sha256:a04a68c6806814da43fef48d889533437f7407b0ac676444447604b6032e006a", size = 2553289, upload-time = "2026-12-12T04:28:09.691Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ac/4d/fc113e10e293a8cbf1f4a7b087aa5113b6d8c5079893822ad88003049bf0/openai-3.69.0.tar.gz", hash = "sha256:98f919b77cb07b08ebe97b14dd15085689227c7551770eeff3193db3ebeb6101", size = 2565860, upload-time = "2026-12-14T15:31:59.937Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/c1/a6544b3d4cb0cf0f129ab3a0d66e81be1f1d885225542c90c69eb7008f75/openai-3.68.0-py3-none-any.whl", hash = "sha256:02f47b83d2cb76bc9b6717a41910d142ab5e99c5e1eeed66b1577bcb09f400aa", size = 2683719, upload-time = "2026-12-12T04:28:07.695Z" },
+    { url = "https://files.pythonhosted.org/packages/71/cb/05eb75de120609847368545e6dc8082ed6811b417f31e786e84516203692/openai-3.69.0-py3-none-any.whl", hash = "sha256:df0a36baee20ffaa417e203c636229ff2d20680d9d2ca3d94652d028fc952589", size = 2689158, upload-time = "2026-12-14T15:31:57.747Z" },
 ]
 
 [[package]]
@@ -3813,7 +3813,7 @@ dependencies = [
     { name = "httpx", version = "0.28.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "httpx", version = "0.29.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "openai", version = "2.48.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "openai", version = "3.68.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "openai", version = "3.69.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "pydantic", version = "2.13.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "python-dotenv", version = "1.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
@@ -3847,7 +3847,7 @@ all = [
     { name = "huggingface-hub", version = "1.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "huggingface-hub", version = "2.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "mistralai", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "mistralai", version = "3.11.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "mistralai", version = "3.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
 ]
 anthropic = [
     { name = "anthropic", version = "0.125.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
@@ -3872,7 +3872,7 @@ huggingface = [
 ]
 mistral = [
     { name = "mistralai", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "mistralai", version = "3.11.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "mistralai", version = "3.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
 ]
 
 [package.dev-dependencies]

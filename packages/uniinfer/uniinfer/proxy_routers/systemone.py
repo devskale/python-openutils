@@ -48,6 +48,10 @@ _SYSTEMONE_TYPES = {"decision", "extraction"}
 _type_overrides_cache: tuple[float, dict] | None = None
 
 
+# Abweichender Ort der Typ-Tabelle (Tests lesen die getrackte Vorlage statt des Laufzeit-Stands).
+_TYPE_OVERRIDES_PATH: str | None = None
+
+
 def _catalog_systemone_type(bare_model: str) -> str | None:
     """``decision``/``extraction`` aus type_overrides.json (mtime-gecacht).
 
@@ -56,9 +60,8 @@ def _catalog_systemone_type(bare_model: str) -> str | None:
     """
     global _type_overrides_cache
     import os
-    import time
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        "..", "models", "type_overrides.json")
+    path = _TYPE_OVERRIDES_PATH or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "models", "type_overrides.json")
     try:
         mtime = os.path.getmtime(path)
     except OSError:

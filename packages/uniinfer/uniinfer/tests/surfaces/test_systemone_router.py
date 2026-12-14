@@ -403,10 +403,21 @@ def test_dialect_mismatch_catalog_400(monkeypatch):
     assert "decision" in r.json()["error"]
 
 
+def _vorlage_als_typ_tabelle(monkeypatch):
+    """Die getrackte Vorlage statt der Laufzeit-Datei: die liegt nicht im Repo und fehlt auf frischen Checkouts."""
+    import os
+
+    import uniinfer.proxy_routers.systemone as so
+    monkeypatch.setattr(so, "_TYPE_OVERRIDES_PATH", os.path.join(
+        os.path.dirname(so.__file__), "..", "models", "type_overrides.default.json"))
+    monkeypatch.setattr(so, "_type_overrides_cache", None)
+
+
 def test_clairic_typed_extraction_in_catalog(monkeypatch):
     """type_overrides.json typed clairic als 'extraction' — questions-Payload
     auf ein Extraction-Modell wird abgelehnt."""
     captured = _native_setup(monkeypatch, "cfrun", "/{model}")
+    _vorlage_als_typ_tabelle(monkeypatch)
     c = _app(None)
     r = c.post("/v1/systemone", json={
         "model": "cfrun@cf/cloudflare/clairic",
@@ -420,6 +431,7 @@ def test_catalog_lookup_normalizes_leading_at(monkeypatch):
     type_overrides-Keys nicht — der Typ-Lookup normalisiert, damit die
     Katalog-Autorität greift (sonst fällt clairic auf chat/Payload-Fallback)."""
     captured = _native_setup(monkeypatch, "cfrun", "/{model}")
+    _vorlage_als_typ_tabelle(monkeypatch)
     c = _app(None)
     r = c.post("/v1/systemone", json={
         "model": "cfrun@@cf/cloudflare/clairic",
