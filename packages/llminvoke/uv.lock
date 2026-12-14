@@ -630,7 +630,7 @@ wheels = [
 [[package]]
 name = "credgoo"
 version = "0.1.20"
-source = { git = "https://github.com/devskale/python-openutils.git?subdirectory=packages%2Fcredgoo&rev=main#70f7800d1086b4a1acd8ca4afc031a6c060554be" }
+source = { git = "https://github.com/devskale/python-openutils.git?subdirectory=packages%2Fcredgoo&rev=main#858d04b1bf2e60aadd1a7d377a8e78871dee0a9f" }
 dependencies = [
     { name = "requests", version = "2.32.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "requests", version = "2.34.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
@@ -1813,7 +1813,7 @@ wheels = [
 
 [[package]]
 name = "llminvoke"
-version = "0.3.41"
+version = "0.3.42"
 source = { editable = "." }
 dependencies = [
     { name = "credgoo" },
@@ -2916,7 +2916,7 @@ wheels = [
 [[package]]
 name = "uniinfer"
 version = "0.9.29"
-source = { git = "https://github.com/devskale/python-openutils.git?subdirectory=packages%2Funiinfer&rev=main#70f7800d1086b4a1acd8ca4afc031a6c060554be" }
+source = { git = "https://github.com/devskale/python-openutils.git?subdirectory=packages%2Funiinfer&rev=main#858d04b1bf2e60aadd1a7d377a8e78871dee0a9f" }
 dependencies = [
     { name = "ai21" },
     { name = "credgoo" },

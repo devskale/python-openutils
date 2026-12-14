@@ -237,14 +237,16 @@ def _get_openai_client(base_url: str, bearer: str | None):
 
     api_key = bearer or "missing"
     timeout = Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0)
+    # max_retries=0: Wiederholen ist Sache der Kette hier — die SDK-eigenen 2 Wiederholungen
+    # vervielfachten jeden Versuch (totes Erstmodell: 9 Anfragen, 150 s bis zum Ersatzmodell).
     # Test mocks (MagicMock / lambdas) expect fresh instantiation per patched call.
     if not isinstance(OpenAI, type) or getattr(OpenAI, "__module__", "").startswith("unittest.mock"):
-        return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+        return OpenAI(base_url=base_url, api_key=api_key, timeout=timeout, max_retries=0)
     key = (OpenAI, base_url, api_key)
     with _openai_clients_lock:
         client = _openai_clients.get(key)
         if client is None:
-            client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
+            client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout, max_retries=0)
             _openai_clients[key] = client
         return client
 
@@ -431,6 +433,26 @@ def with_retry(
     return None
 
 
+# Modell-Ausfall merken (Muster: Cooldown je Deployment wie bei LiteLLM): ein Glied, das mit
+# Server-Fehler/Timeout/Netzfehler ausfiel, wird AUSFALL_PAUSE_S lang übersprungen, solange die
+# Kette ein anderes Glied hat — sonst zahlt jeder Aufruf den toten Erstversuch neu.
+AUSFALL_PAUSE_S = 300.0
+_AUSFALL_ARTEN = frozenset({"server_error", "timeout", "network_error"})
+_ausgefallen: dict[tuple[str, str], float] = {}
+
+
+def _kette(cfg: ResolvedConfig) -> list[ModelRef]:
+    """Die Kette ohne pausierte Glieder; sind alle pausiert, die ganze Kette."""
+    jetzt = time.monotonic()
+    frei = [r for r in cfg.chain if _ausgefallen.get((r.provider, r.model), 0.0) <= jetzt]
+    return frei or list(cfg.chain)
+
+
+def _merke_ausfall(ref: ModelRef, art: str) -> None:
+    if art in _AUSFALL_ARTEN:
+        _ausgefallen[(ref.provider, ref.model)] = time.monotonic() + AUSFALL_PAUSE_S
+
+
 def _try_model(
     ref: ModelRef,
     cfg: ResolvedConfig,
@@ -440,8 +462,13 @@ def _try_model(
     *,
     package: str | None,
     client: str | None,
+    ersatz_folgt: bool = False,
 ) -> tuple[str | None, object | None]:
-    """Try one model with retry/backoff. Returns (text, response) on success,
+    """Try one model with retry/backoff.
+
+    ersatz_folgt: es gibt ein weiteres Glied — ein Ausfall (Server-Fehler/Timeout/Netz) wechselt
+    dann sofort dorthin, statt dasselbe tote Modell zu wiederholen.
+ Returns (text, response) on success,
     (None, None) on failure.
 
     - fail_fast: one shot, no retry.
@@ -478,11 +505,14 @@ def _try_model(
         kind = classify_error(err)
         if kind in PERMANENT_ERRORS:
             break  # don't retry permanent errors on this model
+        if ersatz_folgt and kind in _AUSFALL_ARTEN:
+            break  # Ersatzmodell steht bereit — nicht auf das ausgefallene warten
         # transient → backoff before next attempt (skip on last)
         if attempt < attempts - 1:
             ra = _extract_retry_after(err) if kind == "rate_limited" else None
             time.sleep(cfg.retry.delay_for(attempt + 1, ra))
 
+    _merke_ausfall(ref, classify_error(err))
     emit_alarm(
         "alarm", ref.provider, ref.model,
         classify_error(err), str(err),
@@ -564,8 +594,10 @@ def call_llm(
     pkg = package or _package_from_env()
     cli = client or os.environ.get("KONTEXT_CLIENT", "").strip() or None
 
-    for ref in cfg.chain:
-        text, _response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli)
+    kette = _kette(cfg)
+    for ref in kette:
+        text, _response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli,
+                                ersatz_folgt=ref is not kette[-1])
         if text is not None:
             return text
     if raise_on_empty:
@@ -925,8 +957,10 @@ def call_llm_with_meta(
     pkg = package or _package_from_env()
     cli = client or os.environ.get("KONTEXT_CLIENT", "").strip() or None
 
-    for ref in cfg.chain:
-        text, response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli)
+    kette = _kette(cfg)
+    for ref in kette:
+        text, response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli,
+                                ersatz_folgt=ref is not kette[-1])
         if text is not None:
             meta = _extract_served_meta(ref, response)
             meta["usage"] = _extract_usage(response)
@@ -967,8 +1001,10 @@ def call_llm_with_usage(
     pkg = package or _package_from_env()
     cli = client or os.environ.get("KONTEXT_CLIENT", "").strip() or None
 
-    for ref in cfg.chain:
-        text, response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli)
+    kette = _kette(cfg)
+    for ref in kette:
+        text, response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli,
+                                ersatz_folgt=ref is not kette[-1])
         if text is not None:
             return text, _extract_usage(response)
     return "", None
@@ -1244,11 +1280,12 @@ def _stream_chain(
 
     before_first = 0
     mid_stream = 0
-    for ref in cfg.chain:
+    for ref in _kette(cfg):
         try:
             stream, first = _start_stream(ref, cfg, msgs, merged_kwargs)
         except Exception as exc:
             before_first += 1
+            _merke_ausfall(ref, classify_error(exc))
             emit_alarm(
                 "alarm", ref.provider, ref.model,
                 classify_error(exc), str(exc),

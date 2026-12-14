@@ -14,3 +14,13 @@ import llminvoke as li
 def _eigener_decision_takt(monkeypatch, tmp_path):
     monkeypatch.setenv("LLMINVOKE_DECISION_PACE_FILE", str(tmp_path / "pace.json"))
     li._decision_pace_state.update(last=0.0, cooldown_until=0.0, strikes=0)
+
+
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _kein_gemerkter_ausfall(monkeypatch):
+    """Jeder Test beginnt ohne gemerkte Modell-Ausfälle (sonst überspringt er Glieder des Vortests)."""
+    import llminvoke
+    monkeypatch.setattr(llminvoke, "_ausgefallen", {})

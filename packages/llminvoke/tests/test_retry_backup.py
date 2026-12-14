@@ -59,6 +59,7 @@ def cfg(primary="p1@m1", backups=(), attempts=3, base_delay=0.0, max_delay=30.0)
 @pytest.fixture
 def patched(monkeypatch):
     """Mock extract_response_text + time.sleep; return (monkeypatch, sleeps)."""
+    monkeypatch.setattr(llminvoke, "_ausgefallen", {})
     monkeypatch.setattr(llminvoke, "extract_response_text", lambda r: r.text)
     sleeps: list[float] = []
     monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
@@ -139,7 +140,8 @@ def test_context_exceeded_no_retry_walks_to_backup(patched):
 
 def test_primary_exhausted_walks_to_backup(patched):
     mp, _ = patched
-    inv, calls = make_invoke({"m1": [("raise", "500 internal server error")] * 3, "m2": [("ok", "backup")]})
+    # leere Antwort ist kein Modell-Ausfall: sie wird auf demselben Modell wiederholt, dann das Ersatzmodell
+    inv, calls = make_invoke({"m1": [("empty",)] * 3, "m2": [("ok", "backup")]})
     mp.setattr(llminvoke, "invoke_llm", inv)
     assert call_llm("x", config=cfg(backups=("p2@m2",), attempts=3)) == "backup"
     assert calls == ["m1", "m1", "m1", "m2"]   # 3 retries on primary, then backup
@@ -241,3 +243,36 @@ def test_build_messages_prompt_and_system_still_work():
 
     msgs = _build_messages("frage", None, "sys")
     assert [(m.role, m.content) for m in msgs] == [("system", "sys"), ("user", "frage")]
+
+
+# ── Ausfall: sofort zum Ersatzmodell, und das tote Modell wird gemerkt ────────
+
+def test_server_fehler_wechselt_sofort_zum_ersatzmodell(patched):
+    mp, sleeps = patched
+    inv, calls = make_invoke({"m1": [("raise", "Error code: 500")], "m2": [("ok", "ersatz")]})
+    mp.setattr(llminvoke, "invoke_llm", inv)
+    c = cfg(backups=("p2@m2",))
+    assert call_llm("x", config=c) == "ersatz"
+    assert calls == ["m1", "m2"]          # kein zweiter Versuch auf dem toten Modell
+    assert sleeps == []                   # und keine Wartezeit davor
+    calls.clear()
+    assert call_llm("x", config=c) == "ersatz"
+    assert calls == ["m2"]                # der nächste Aufruf überspringt es
+
+
+def test_ausfall_ohne_ersatzmodell_wiederholt_wie_bisher(patched):
+    mp, _ = patched
+    inv, calls = make_invoke({"m1": [("raise", "Error code: 500"), ("ok", "da")]})
+    mp.setattr(llminvoke, "invoke_llm", inv)
+    assert call_llm("x", config=cfg()) == "da"
+    assert calls == ["m1", "m1"]
+
+
+def test_pause_laeuft_ab(patched):
+    mp, _ = patched
+    inv, calls = make_invoke({"m1": [("raise", "Error code: 500"), ("ok", "wieder da")], "m2": [("ok", "ersatz")]})
+    mp.setattr(llminvoke, "invoke_llm", inv)
+    c = cfg(backups=("p2@m2",))
+    call_llm("x", config=c)
+    llminvoke._ausgefallen.update({k: 0.0 for k in llminvoke._ausgefallen})   # Pause vorbei
+    assert call_llm("x", config=c) == "wieder da"

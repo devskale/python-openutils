@@ -127,7 +127,7 @@ def test_invoke_llm_gateway_routes_via_openai_with_full_model_id(monkeypatch):
         completions = _FakeCompletions()
 
     class _FakeOpenAI:
-        def __init__(self, *, base_url, api_key, timeout=None):
+        def __init__(self, *, base_url, api_key, timeout=None, max_retries=None):
             seen["base_url"], seen["api_key"] = base_url, api_key
             self.chat = _FakeChat()
 
