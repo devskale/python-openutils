@@ -17,6 +17,7 @@ See ``config.py`` for the resolver + ``ResolvedConfig`` shape.
 """
 from __future__ import annotations
 
+import json
 import os
 import random
 import threading
@@ -48,6 +49,7 @@ from llminvoke.config import (
     get_model_info,
     is_dsgvo_provider,
     resolve_decision_policy,
+    resolve_outage_policy,
     resolve_model,
     thinking_kwargs,
     thinking_knobs_for,
@@ -434,23 +436,83 @@ def with_retry(
 
 
 # Modell-Ausfall merken (Muster: Cooldown je Deployment wie bei LiteLLM): ein Glied, das mit
-# Server-Fehler/Timeout/Netzfehler ausfiel, wird AUSFALL_PAUSE_S lang übersprungen, solange die
-# Kette ein anderes Glied hat — sonst zahlt jeder Aufruf den toten Erstversuch neu.
-AUSFALL_PAUSE_S = 300.0
+# Server-Fehler/Timeout/Netzfehler ausfiel, wird übersprungen, solange die Kette ein anderes hat —
+# sonst zahlt jeder Aufruf den toten Erstversuch neu. Der Prozess pausiert es sofort, die ganze Box
+# ab ``after`` Ausfällen in Folge (jeder Worker-Job ist ein eigener Prozess); ein Erfolg hebt auf.
+# Werte: models.yml → default.outage.
 _AUSFALL_ARTEN = frozenset({"server_error", "timeout", "network_error"})
 _ausgefallen: dict[tuple[str, str], float] = {}
+
+
+def _ausfall_datei() -> str | None:
+    """Box-globaler Merker; unter pytest nur mit eigenem LLMINVOKE_OUTAGE_FILE (wie der Decision-Takt)."""
+    explicit = os.environ.get("LLMINVOKE_OUTAGE_FILE")
+    if explicit or os.environ.get("PYTEST_CURRENT_TEST"):
+        return explicit or None
+    return "/tmp/llminvoke-model-outages.json"
+
+
+def _ausfall_eintraege() -> dict[str, dict]:
+    pfad = _ausfall_datei()
+    try:
+        with open(pfad or "", encoding="utf-8") as fh:
+            daten = json.loads(fh.read() or "{}")
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in daten.items() if isinstance(v, dict)} if isinstance(daten, dict) else {}
+
+
+def model_outages() -> dict[str, dict]:
+    """Modelle, die diese Box gerade überspringt: ``{"provider@model": {"until", "since", "strikes", "kind"}}``."""
+    jetzt = time.time()
+    return {k: v for k, v in _ausfall_eintraege().items() if float(v.get("until", 0.0)) > jetzt}
 
 
 def _kette(cfg: ResolvedConfig) -> list[ModelRef]:
     """Die Kette ohne pausierte Glieder; sind alle pausiert, die ganze Kette."""
     jetzt = time.monotonic()
-    frei = [r for r in cfg.chain if _ausgefallen.get((r.provider, r.model), 0.0) <= jetzt]
+    box = model_outages() if len(cfg.chain) > 1 else {}
+    frei = [r for r in cfg.chain
+            if _ausgefallen.get((r.provider, r.model), 0.0) <= jetzt and f"{r.provider}@{r.model}" not in box]
     return frei or list(cfg.chain)
 
 
-def _merke_ausfall(ref: ModelRef, art: str) -> None:
-    if art in _AUSFALL_ARTEN:
-        _ausgefallen[(ref.provider, ref.model)] = time.monotonic() + AUSFALL_PAUSE_S
+def _merke_ausfall(ref: ModelRef, art: str) -> str:
+    """Ausfall vermerken; Rückgabe: Zusatz für den Alarm, wenn die Box das Modell jetzt überspringt."""
+    if art not in _AUSFALL_ARTEN:
+        return ""
+    policy = resolve_outage_policy()
+    _ausgefallen[(ref.provider, ref.model)] = time.monotonic() + policy.pauses[0]
+    name, jetzt = f"{ref.provider}@{ref.model}", time.time()
+
+    def vermerken(box: dict) -> dict:
+        alt = box.get(name) if isinstance(box.get(name), dict) else {}
+        until = float(alt.get("until", 0.0))
+        if until > jetzt:  # schon pausiert: parallele Aufrufe verlängern nicht
+            return box
+        # liegt der letzte Ausfall lange zurück, beginnt die Zählung neu
+        if jetzt - max(until, float(alt.get("last", 0.0))) > policy.pauses[-1]:
+            alt = {}
+        strikes = int(alt.get("strikes", 0)) + 1
+        stufe = strikes - policy.after
+        pause = policy.pauses[min(stufe, len(policy.pauses) - 1)] if stufe >= 0 else 0.0
+        box[name] = {"strikes": strikes, "since": alt.get("since", jetzt), "last": jetzt,
+                     "until": jetzt + pause, "kind": art}
+        return box
+
+    ergebnis = _box_read_write(vermerken, _ausfall_datei())
+    until = float(ergebnis[1][name]["until"]) if ergebnis else 0.0
+    if until <= jetzt:
+        return ""
+    return f" — vorübergehend ausgefallen, wird bis {time.strftime('%H:%M', time.localtime(until))} übersprungen"
+
+
+def _merke_erfolg(ref: ModelRef) -> None:
+    """Ein Erfolg hebt die Markierung auf (geschrieben wird nur, wenn es eine gibt)."""
+    _ausgefallen.pop((ref.provider, ref.model), None)
+    name = f"{ref.provider}@{ref.model}"
+    if name in _ausfall_eintraege():
+        _box_read_write(lambda box: {k: v for k, v in box.items() if k != name}, _ausfall_datei())
 
 
 def _try_model(
@@ -494,6 +556,7 @@ def _try_model(
             )
             text = extract_response_text(response)
             if text:
+                _merke_erfolg(ref)
                 return text, response
             err = RuntimeError(
                 f"empty_response: {ref.provider}@{ref.model} lieferte 0 Tokens"
@@ -512,10 +575,10 @@ def _try_model(
             ra = _extract_retry_after(err) if kind == "rate_limited" else None
             time.sleep(cfg.retry.delay_for(attempt + 1, ra))
 
-    _merke_ausfall(ref, classify_error(err))
+    vermerk = _merke_ausfall(ref, classify_error(err))
     emit_alarm(
         "alarm", ref.provider, ref.model,
-        classify_error(err), str(err),
+        classify_error(err), str(err) + vermerk,
         package=package, client=client,
     )
     return None, None
@@ -696,7 +759,7 @@ def _pace_file_path() -> str | None:
     return "/tmp/llminvoke-decision-pace.json"
 
 
-def _box_read_write(update) -> tuple[dict, dict] | None:
+def _box_read_write(update, path: str | None) -> tuple[dict, dict] | None:
     """Box-Datei unter flock lesen, ``update(alt)`` anwenden, zurückschreiben.
 
     Liefert (alt, neu); ist die Datei nicht nutzbar: None — fail-open, der
@@ -706,7 +769,6 @@ def _box_read_write(update) -> tuple[dict, dict] | None:
         import fcntl
         import json as _json
 
-        path = _pace_file_path()
         if path is None:
             return None
         with open(path, "a+", encoding="utf-8") as fh:
@@ -774,7 +836,7 @@ def _paced(channel: str = "systemone", deadline: float | None = None) -> None:
             return {"last": time.time() + wait + jitter, "cooldown_until": box.get("cooldown_until", 0.0),
                     "strikes": int(box.get("strikes", 0))}
 
-        _box_read_write(reserve)
+        _box_read_write(reserve, _pace_file_path())
         _decision_pace_state["last"] = time.monotonic() + wait + jitter
     wait += jitter   # der Jitter steckt in beiden Reservierungen — Abstände bleiben ≥ Intervall
     if wait > 0:
@@ -806,7 +868,7 @@ def _pace_note_rate_limit(retry_after: float | None = None) -> float:
             strikes, wait = max(strikes, bstrikes), max(wait, at_least(bwait))
             return {"last": box.get("last", 0.0), "cooldown_until": time.time() + wait, "strikes": strikes + 1}
 
-        _box_read_write(note)
+        _box_read_write(note, _pace_file_path())
         _decision_pace_state.update(cooldown_until=time.monotonic() + wait, strikes=strikes + 1)
     return wait
 
@@ -1285,14 +1347,15 @@ def _stream_chain(
             stream, first = _start_stream(ref, cfg, msgs, merged_kwargs)
         except Exception as exc:
             before_first += 1
-            _merke_ausfall(ref, classify_error(exc))
+            vermerk = _merke_ausfall(ref, classify_error(exc))
             emit_alarm(
                 "alarm", ref.provider, ref.model,
-                classify_error(exc), str(exc),
+                classify_error(exc), str(exc) + vermerk,
                 package=package, client=client,
             )
             continue  # next backup
 
+        _merke_erfolg(ref)
         state = {"clean": True}
         events = _member_events(first, stream, ref, replay=replay, package=package, client=client, state=state)
         if not replay:

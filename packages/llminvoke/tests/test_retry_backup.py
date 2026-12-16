@@ -276,3 +276,49 @@ def test_pause_laeuft_ab(patched):
     call_llm("x", config=c)
     llminvoke._ausgefallen.update({k: 0.0 for k in llminvoke._ausgefallen})   # Pause vorbei
     assert call_llm("x", config=c) == "wieder da"
+
+
+def _neuer_prozess():
+    llminvoke._ausgefallen.clear()
+
+
+def test_zwei_ausfaelle_markieren_das_modell_fuer_die_ganze_box(patched, monkeypatch):
+    mp, _ = patched
+    alarme = []
+    mp.setattr(llminvoke, "emit_alarm", lambda *a, **k: alarme.append(a[4]))
+    inv, calls = make_invoke({"m1": [("raise", "Error code: 500")], "m2": [("ok", "ersatz")]})
+    mp.setattr(llminvoke, "invoke_llm", inv)
+    c = cfg(backups=("p2@m2",))
+    for _ in range(2):                    # jeder Worker-Job ist ein eigener Prozess
+        _neuer_prozess()
+        call_llm("x", config=c)
+    assert calls == ["m1", "m2"] * 2
+    assert "übersprungen" not in alarme[0] and "vorübergehend ausgefallen" in alarme[1]
+    _neuer_prozess()
+    calls.clear()
+    assert call_llm("x", config=c) == "ersatz" and calls == ["m2"]
+    (name, eintrag), = llminvoke.model_outages().items()
+    assert name.endswith("@m1") and eintrag["kind"] == "server_error"
+
+
+def test_pause_der_box_waechst_und_erfolg_hebt_sie_auf(patched):
+    mp, _ = patched
+    policy = llminvoke.resolve_outage_policy()
+    uhr = [1_000_000.0]
+    mp.setattr(llminvoke.time, "time", lambda: uhr[0])
+    ref = cfg().chain[0]
+    name = f"{ref.provider}@{ref.model}"
+    for _ in range(policy.after - 1):
+        assert llminvoke._merke_ausfall(ref, "timeout") == ""
+    for pause in (*policy.pauses, policy.pauses[-1]):
+        assert llminvoke._merke_ausfall(ref, "timeout")
+        assert llminvoke.model_outages()[name]["until"] == uhr[0] + pause
+        llminvoke._merke_ausfall(ref, "timeout")     # parallel: verlängert nicht
+        assert llminvoke.model_outages()[name]["until"] == uhr[0] + pause
+        uhr[0] += pause + 1
+        assert not llminvoke.model_outages()
+    llminvoke._merke_erfolg(ref)
+    assert llminvoke._merke_ausfall(ref, "timeout") == ""   # Zählung beginnt neu
+    uhr[0] += policy.pauses[-1] + 1
+    assert llminvoke._merke_ausfall(ref, "timeout") == ""   # alter Einzelausfall zählt nicht mehr
+    assert llminvoke._merke_ausfall(ref, "rate_limited") == ""

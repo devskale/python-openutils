@@ -53,6 +53,7 @@ __all__ = [
     "ResolvedConfig",
     "resolve_model",
     "resolve_decision_policy",
+    "resolve_outage_policy",
     "get_model_info",
     "is_dsgvo_provider",
     "classify_error",
@@ -124,6 +125,13 @@ class DecisionPolicy:
     cooldowns: tuple[float, ...] = (4.0, 8.0, 16.0, 32.0, 60.0)  # s — je weitere 429 in Folge; letzter Wert = Deckel
     cooldown_reset_after: float = 60.0  # s — keine 429 so lange nach Cooldown-Ende → Leiter wieder vorn
     max_wait: float = 30.0              # s — Warte-Budget EINES Aufrufs (Takt, Cooldown, Backoff); dann rate_limited
+
+
+@dataclass(frozen=True)
+class OutagePolicy:
+    """Wann und wie lange ein ausgefallenes Modell übersprungen wird (``default.outage`` in models.yml)."""
+    after: int = 2                                           # Ausfälle in Folge, ab denen die ganze Box es überspringt
+    pauses: tuple[float, ...] = (300.0, 900.0, 1800.0)       # s — je weiterer Ausfall nach Pausenende; letzter Wert = Deckel
 
 
 @dataclass
@@ -282,6 +290,20 @@ def _parse_retry(raw: dict | None, fallback: RetryPolicy) -> RetryPolicy:
     )
 
 
+def _parse_outage(raw: Any) -> OutagePolicy:
+    """``default.outage`` → OutagePolicy. Fehlt der Abschnitt: Defaults; fehlerhafte Werte LAUT melden."""
+    if raw is None:
+        return OutagePolicy()
+    try:
+        policy = OutagePolicy(after=int(raw.get("after", OutagePolicy.after)),
+                              pauses=tuple(float(p) for p in raw.get("pauses", OutagePolicy.pauses)))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError(f"models.yml: default.outage unlesbar: {exc}") from exc
+    if policy.after < 1 or not policy.pauses or min(policy.pauses) <= 0:
+        raise ValueError("models.yml: default.outage — after ≥ 1, pauses nicht leer und jede > 0")
+    return policy
+
+
 def _parse_decision(raw: Any) -> DecisionPolicy:
     """``default.decision`` → DecisionPolicy. Fehlt der Abschnitt: Defaults.
 
@@ -315,6 +337,13 @@ def resolve_decision_policy() -> DecisionPolicy:
     catalog = _load_registry().get("default") or {}
     overlay = _load_overlay().get("default") or {}
     return _parse_decision(_deep_merge(catalog, overlay).get("decision"))
+
+
+def resolve_outage_policy() -> OutagePolicy:
+    """Pausen ausgefallener Modelle: ``default.outage`` aus der Registry, das Box-Overlay hat Vorrang."""
+    catalog = _load_registry().get("default") or {}
+    overlay = _load_overlay().get("default") or {}
+    return _parse_outage(_deep_merge(catalog, overlay).get("outage"))
 
 
 def _filter_dsgvo(refs: list[ModelRef], dsgvo_required: bool) -> list[ModelRef]:

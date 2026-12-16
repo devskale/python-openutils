@@ -20,7 +20,8 @@ import pytest as _pytest
 
 
 @_pytest.fixture(autouse=True)
-def _kein_gemerkter_ausfall(monkeypatch):
+def _kein_gemerkter_ausfall(monkeypatch, tmp_path):
     """Jeder Test beginnt ohne gemerkte Modell-Ausfälle (sonst überspringt er Glieder des Vortests)."""
     import llminvoke
     monkeypatch.setattr(llminvoke, "_ausgefallen", {})
+    monkeypatch.setenv("LLMINVOKE_OUTAGE_FILE", str(tmp_path / "ausfall.json"))

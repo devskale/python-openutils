@@ -93,7 +93,7 @@ def test_box_datei_nur_mit_vorgabe_unter_pytest(case: dict, monkeypatch) -> None
 
     assert li._pace_file_path() == _GOLD["pfad"][case["id"]]
     if _GOLD["pfad"][case["id"]] is None:
-        assert li._box_read_write(dict) is None, "ohne Box-Datei darf nichts geschrieben werden"
+        assert li._box_read_write(dict, li._pace_file_path()) is None, "ohne Box-Datei darf nichts geschrieben werden"
 
 
 def test_pace_box_global_across_processes(monkeypatch, tmp_path):

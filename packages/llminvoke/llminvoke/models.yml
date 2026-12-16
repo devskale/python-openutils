@@ -179,6 +179,9 @@ default:
     base_delay: 2.0          # seconds — first retry wait
     max_delay: 30.0          # backoff cap
     honor_retry_after: true  # obey Retry-After header on 429s
+  outage:                      # Ausgefallenes Modell (Server-Fehler, Timeout, Netz) vorübergehend überspringen, wenn die Kette Ersatz hat
+    after: 2                   # Ausfälle in Folge, ab denen die ganze Box es überspringt (der Prozess selbst ab dem ersten)
+    pauses: [300, 900, 1800]   # s — je weiterer Ausfall nach Pausenende die nächste Stufe, letzter Wert = Deckel; Erfolg hebt auf
   decision:                    # Decision-Takt der System-One-Decisions (llminvoke.decide) — gilt für ALLE Caller der Box
     min_interval: 0.25         # s — Mindestabstand zweier Decisions, pro Prozess und box-global
     jitter: 0.05               # s — zufälliger Zusatzabstand (entzerrt parallele Takte)
