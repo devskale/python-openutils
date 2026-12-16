@@ -182,6 +182,10 @@ default:
   outage:                      # Ausgefallenes Modell (Server-Fehler, Timeout, Netz) vorübergehend überspringen, wenn die Kette Ersatz hat
     after: 2                   # Ausfälle in Folge, ab denen die ganze Box es überspringt (der Prozess selbst ab dem ersten)
     pauses: [300, 900, 1800]   # s — je weiterer Ausfall nach Pausenende die nächste Stufe, letzter Wert = Deckel; Erfolg hebt auf
+  repetition:                  # Endlosschleife (Modell wiederholt ein Muster ohne Ende): das Gateway erkennt und meldet sie (code: repetition_loop)
+    retry_temperature: 0.7     # Mindesttemperatur der Wiederholung — bei niedriger Temperatur kehrt dieselbe Schleife meist wieder
+    # Vermeidung: mit JSON-Vertrag ist beliebig viel Leerraum erlaubt, dort beginnt die Schleife — der Satz geht an jede solche Anfrage
+    json_hint: "Schreibe das JSON kompakt in einer einzigen Zeile, ohne Einrückung und ohne Zeilenumbrüche."
   decision:                    # Decision-Takt der System-One-Decisions (llminvoke.decide) — gilt für ALLE Caller der Box
     min_interval: 0.25         # s — Mindestabstand zweier Decisions, pro Prozess und box-global
     jitter: 0.05               # s — zufälliger Zusatzabstand (entzerrt parallele Takte)

@@ -38,7 +38,9 @@ from uniinfer import (
 from llminvoke.config import (
     PERMANENT_ERRORS,
     DecisionPolicy,
+    REPETITION_LOOP,
     ModelRef,
+    RepetitionLoop,
     ResolvedConfig,
     RetryPolicy,
     _deep_merge,
@@ -50,6 +52,7 @@ from llminvoke.config import (
     is_dsgvo_provider,
     resolve_decision_policy,
     resolve_outage_policy,
+    resolve_repetition_policy,
     resolve_model,
     thinking_kwargs,
     thinking_knobs_for,
@@ -72,6 +75,7 @@ __all__ = [
     "create_provider",
     # fo-t7: empty-chain failure signal
     "LLMChainExhausted",
+    "RepetitionLoop",
     # config (ADR 0004)
     "resolve_model",
     "ResolvedConfig",
@@ -285,7 +289,7 @@ def _invoke_via_openai_sdk(
     # peer fails in seconds, not minutes.
     client = _get_openai_client(base_url, bearer)
     model_id = model if bare_model else f"{provider}@{model}"
-    openai_messages = _to_openai_messages(messages)
+    openai_messages = _with_json_hint(_to_openai_messages(messages), request_kwargs)
     top_kwargs, extra = _split_openai_kwargs(request_kwargs, allow_stream=True)
     resp = client.chat.completions.create(
         model=model_id,
@@ -339,6 +343,25 @@ def _invoke_via_openai_sdk(
             or getattr(msg, "reasoning", None)
         ),
     )
+
+
+def _with_json_hint(messages: list[dict], request_kwargs: dict) -> list[dict]:
+    """Hängt an Anfragen mit JSON-Vertrag den Kompakt-Hinweis (``default.repetition.json_hint``).
+
+    Die übergebenen Nachrichten bleiben unverändert.
+    """
+    hint = resolve_repetition_policy().json_hint if request_kwargs.get("response_format") else ""
+    if not hint or not messages:
+        return messages
+    last = messages[-1]
+    content = last.get("content")
+    if isinstance(content, str):
+        content = f"{content}\n\n{hint}"
+    elif isinstance(content, list):
+        content = [*content, {"type": "text", "text": hint}]
+    else:
+        return messages
+    return [*messages[:-1], {**last, "content": content}]
 
 
 def invoke_llm(
@@ -541,13 +564,14 @@ def _try_model(
     attempts = 1 if fail_fast else cfg.retry.attempts
     merged_kwargs = _glied_kwargs(ref, cfg, _deep_merge(cfg.request_kwargs, request_kwargs))
     err: BaseException = RuntimeError("not attempted")
+    temperature = cfg.temperature
     for attempt in range(attempts):
         try:
             response = invoke_llm(
                 model=ref.model,
                 provider=ref.provider,
                 messages=msgs,
-                temperature=cfg.temperature,
+                temperature=temperature,
                 max_tokens=cfg.max_tokens,
                 base_url=cfg.base_url,
                 bearer=cfg.bearer,
@@ -568,6 +592,12 @@ def _try_model(
         kind = classify_error(err)
         if kind in PERMANENT_ERRORS:
             break  # don't retry permanent errors on this model
+        if kind == REPETITION_LOOP:
+            waermer = resolve_repetition_policy().retry_temperature
+            if temperature >= waermer and ersatz_folgt:
+                break  # auch mit höherer Temperatur eine Schleife → Ersatzmodell
+            temperature = max(temperature, waermer)
+            continue
         if ersatz_folgt and kind in _AUSFALL_ARTEN:
             break  # Ersatzmodell steht bereit — nicht auf das ausgefallene warten
         # transient → backoff before next attempt (skip on last)
@@ -1149,7 +1179,7 @@ def _stream_via_openai_sdk(
 
     client = _get_openai_client(base_url, bearer)
     model_id = model if bare_model else f"{provider}@{model}"
-    openai_messages = _to_openai_messages(messages)
+    openai_messages = _with_json_hint(_to_openai_messages(messages), request_kwargs)
     top_kwargs, extra = _split_openai_kwargs(request_kwargs, allow_stream=False)
     raw_stream = client.chat.completions.create(
         model=model_id,
@@ -1312,6 +1342,8 @@ def _member_events(
             str(exc) + (" (mid-stream, Replay → nächstes Glied)" if replay else " (mid-stream)"),
             package=package, client=client,
         )
+        if classify_error(exc) == REPETITION_LOOP and not replay:
+            raise RepetitionLoop(str(ref)) from exc  # unbrauchbar, auch wenn schon Text floss — der Aufrufer wiederholt
     if tc_frags:
         yield ("tool_calls", assemble_tool_call_deltas(tc_frags))
 

@@ -134,6 +134,27 @@ class OutagePolicy:
     pauses: tuple[float, ...] = (300.0, 900.0, 1800.0)       # s — je weiterer Ausfall nach Pausenende; letzter Wert = Deckel
 
 
+@dataclass(frozen=True)
+class RepetitionPolicy:
+    """Umgang mit Endlosschleifen (``default.repetition`` in models.yml)."""
+    retry_temperature: float = 0.7   # Mindesttemperatur des nächsten Versuchs
+    json_hint: str = ""              # Zusatz an Anfragen mit JSON-Vertrag (vermeidet Leerraum-Schleifen)
+
+
+REPETITION_LOOP = "repetition_loop"  # Fehlercode des Gateways und Fehlerart hier
+
+
+class RepetitionLoop(RuntimeError):
+    """Das Modell wiederholte ein Muster endlos (z. B. Leerzeichen); das Gateway hat abgebrochen.
+
+    Die Antwort ist unbrauchbar. ``retry_temperature``: Mindesttemperatur für den nächsten Versuch.
+    """
+
+    def __init__(self, model: str) -> None:
+        super().__init__(f"{REPETITION_LOOP}: {model} wiederholte sich endlos, Antwort verworfen")
+        self.retry_temperature = resolve_repetition_policy().retry_temperature
+
+
 @dataclass
 class ResolvedConfig:
     """Everything the retry/backup loop needs, DSGVO-filtered at resolve time.
@@ -344,6 +365,13 @@ def resolve_outage_policy() -> OutagePolicy:
     catalog = _load_registry().get("default") or {}
     overlay = _load_overlay().get("default") or {}
     return _parse_outage(_deep_merge(catalog, overlay).get("outage"))
+
+
+def resolve_repetition_policy() -> RepetitionPolicy:
+    """Umgang mit Endlosschleifen: ``default.repetition`` aus der Registry, das Box-Overlay hat Vorrang."""
+    catalog = _load_registry().get("default") or {}
+    overlay = _load_overlay().get("default") or {}
+    return RepetitionPolicy(**(_deep_merge(catalog, overlay).get("repetition") or {}))
 
 
 def _filter_dsgvo(refs: list[ModelRef], dsgvo_required: bool) -> list[ModelRef]:
@@ -770,6 +798,8 @@ def _extract_status_code(exc: BaseException) -> int | None:
 
 def _classify_typed_exception(exc: BaseException, text: str) -> str | None:
     """Classify by structured status code or exception MRO before text heuristics."""
+    if isinstance(exc, RepetitionLoop) or getattr(exc, "code", None) == REPETITION_LOOP:
+        return REPETITION_LOOP  # transient: anderer Versuch oder anderes Modell
     if getattr(exc, "code", None) == "context_length_exceeded":
         return "context_window_exceeded"
     status = _extract_status_code(exc)
