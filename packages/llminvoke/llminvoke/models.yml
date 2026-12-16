@@ -258,6 +258,7 @@ packages:
     temperature: 0.1  # constrained Klassifikation (2026-11-20: 0.7 sampelte selbstwidersprüchlich)
     tasks:
       unterschriften: {temperature: 0, thinking: off}  # wer muss was unterschreiben, einmal je Kriterium
+      schwellenwerte: {temperature: 0, thinking: off}  # welche Grenzwerte gelten, einmal je Kriterium
       kriterien:
         # 2026-10-30 (User): GLM 5.3 744B als Grossmodell für den AAB-Review
         # (offene Dokumente). Zuvor hab@qwen3.6-35b (2026-10-22, 397b parkte).
