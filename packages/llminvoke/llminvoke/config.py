@@ -151,6 +151,14 @@ class TurnPolicy:
     hint: str = ""        # Zusatz zum Ergebnis eines wiederholten Aufrufs
 
 
+@dataclass(frozen=True)
+class OvertakePolicy:
+    """Stille Anfragen überholen (``default.overtake`` in models.yml), siehe ``llminvoke._overtake``."""
+    providers: tuple[str, ...] = ()  # nur diese Anbieter
+    after: float = 2.0               # s ohne erstes Zeichen, dann geht dieselbe Anfrage noch einmal los
+    max_open: int = 3                # so viele höchstens zugleich
+
+
 REPETITION_LOOP = "repetition_loop"  # Fehlercode des Gateways und Fehlerart hier
 
 
@@ -391,6 +399,16 @@ def resolve_turn_policy() -> TurnPolicy:
     policy = TurnPolicy(**(_deep_merge(catalog, overlay).get("turns") or {}))
     if not 1 <= policy.start <= policy.ceiling or policy.repeats < 2:
         raise ValueError("models.yml: default.turns — 1 ≤ start ≤ ceiling, repeats ≥ 2")
+    return policy
+
+
+def resolve_overtake_policy() -> OvertakePolicy:
+    """Überholen stiller Anfragen: ``default.overtake`` aus der Registry, das Box-Overlay hat Vorrang."""
+    catalog = _load_registry().get("default") or {}
+    overlay = _load_overlay().get("default") or {}
+    policy = OvertakePolicy(**(_deep_merge(catalog, overlay).get("overtake") or {}))
+    if policy.after <= 0 or policy.max_open < 1:
+        raise ValueError("models.yml: default.overtake — after > 0, max_open ≥ 1")
     return policy
 
 

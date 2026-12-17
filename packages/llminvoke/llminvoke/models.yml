@@ -198,6 +198,10 @@ default:
     repeats: 3                 # so oft derselbe Aufruf mit demselben Ergebnis = Endloslauf, Abbruch
     ask: "Du hast {used} Schritte gebraucht. Reicht, was du gefunden hast, dann antworte jetzt endgültig. Fehlt noch etwas, rufe more_turns auf und nenne, wie viele Schritte du noch brauchst und wofür (höchstens {left})."
     hint: "\n\nHinweis: Genau diesen Aufruf gab es schon, das Ergebnis ist unverändert. Nutze es, frage etwas anderes oder antworte."
+  overtake:                    # Bleibt das erste Zeichen aus, geht dieselbe Anfrage parallel noch einmal los; die schnellere zählt
+    providers: [tu]            # 2026-12-17 gemessen: jede 5. Anfrage hing 2–18 s, die zweite antwortete in 7 von 9 Fällen nach 0,3–0,9 s. Nicht für eigene GPUs: dort wäre es nur doppelte Last
+    after: 2.0                 # s ohne erstes Zeichen (üblich sind 0,3 s)
+    max_open: 3                # so viele höchstens zugleich
   decision:                    # Decision-Takt der System-One-Decisions (llminvoke.decide) — gilt für ALLE Caller der Box
     min_interval: 0.25         # s — Mindestabstand zweier Decisions, pro Prozess und box-global
     jitter: 0.05               # s — zufälliger Zusatzabstand (entzerrt parallele Takte)

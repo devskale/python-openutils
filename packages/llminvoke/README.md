@@ -172,6 +172,14 @@ fails fast as `rate_limited` instead of blocking, taking no slot. A
 Process and box slot are reserved in one atomic step — no thread can overtake
 another between the two levels.
 
+
+## Stille Anfragen überholen
+
+Bleibt bei einem Anbieter aus `default.overtake.providers` das erste Zeichen `after` Sekunden aus, geht dieselbe Anfrage parallel
+noch einmal los (höchstens `max_open` zugleich). Die schnellere zählt, die übrigen Verbindungen werden geschlossen; auf stderr steht je
+Überholung eine Zeile. Gilt für `stream_llm` und `iter_llm_events`, nicht für `call_llm` (ohne Strom ist nicht zu erkennen, ob das
+Modell hängt oder noch schreibt) und nicht für `decide`.
+
 ## Schrittbudget für Agenten
 
 Schleifen aus Modell und Werkzeugen führen ein `TurnBudget` (`llminvoke.turns`; Regeln und Texte: `default.turns`

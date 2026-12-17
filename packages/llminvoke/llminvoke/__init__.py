@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import random
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -52,6 +54,7 @@ from llminvoke.config import (
     is_dsgvo_provider,
     resolve_decision_policy,
     resolve_outage_policy,
+    resolve_overtake_policy,
     resolve_repetition_policy,
     resolve_model,
     thinking_kwargs,
@@ -1198,38 +1201,87 @@ def _stream_via_openai_sdk(
     )
 
     def _adapt(raw_iter):
-        for raw in raw_iter:
-            delta = raw.choices[0].delta if raw.choices else None
-            content = getattr(delta, "content", None) if delta is not None else None
-            reasoning = getattr(delta, "reasoning_content", None) if delta is not None else None
-            if not reasoning and delta is not None:
-                reasoning = getattr(delta, "thinking", None)
-            if not reasoning and delta is not None:
-                # vLLM hat ``reasoning_content`` in ``reasoning`` umbenannt (Doku
-                # „Reasoning Outputs“: wer noch den alten Namen liest, liest still nichts).
-                reasoning = getattr(delta, "reasoning", None)
-            # Tool-Call-DELTAS durchreichen (2026-11-10): OpenAI-Streaming
-            # liefert tool_calls in Fragmenten ({index, id?, function:{name?,
-            # arguments-part}}) — roh yielden, die Akkumulation gehört EINER
-            # Stelle (assemble_tool_call_deltas), aufgerufen von iter_llm_events.
-            tcd = getattr(delta, "tool_calls", None) if delta is not None else None
-            finish = getattr(raw.choices[0], "finish_reason", None) if raw.choices else None
-            usage = getattr(raw, "usage", None)
-            usage = None if usage is None else (
-                usage if isinstance(usage, dict)
-                else usage.model_dump() if hasattr(usage, "model_dump") else dict(usage)
-            )
-            yield SimpleNamespace(
-                message=SimpleNamespace(
-                    content=content, reasoning_content=reasoning,
-                    tool_calls_delta=tcd,
-                ),
-                thinking=None,
-                usage=usage,
-                finish_reason=finish,
-            )
+        try:
+            for raw in raw_iter:
+                delta = raw.choices[0].delta if raw.choices else None
+                content = getattr(delta, "content", None) if delta is not None else None
+                reasoning = getattr(delta, "reasoning_content", None) if delta is not None else None
+                if not reasoning and delta is not None:
+                    reasoning = getattr(delta, "thinking", None)
+                if not reasoning and delta is not None:
+                    # vLLM hat ``reasoning_content`` in ``reasoning`` umbenannt (Doku
+                    # „Reasoning Outputs“: wer noch den alten Namen liest, liest still nichts).
+                    reasoning = getattr(delta, "reasoning", None)
+                # Tool-Call-DELTAS durchreichen (2026-11-10): OpenAI-Streaming
+                # liefert tool_calls in Fragmenten ({index, id?, function:{name?,
+                # arguments-part}}) — roh yielden, die Akkumulation gehört EINER
+                # Stelle (assemble_tool_call_deltas), aufgerufen von iter_llm_events.
+                tcd = getattr(delta, "tool_calls", None) if delta is not None else None
+                finish = getattr(raw.choices[0], "finish_reason", None) if raw.choices else None
+                usage = getattr(raw, "usage", None)
+                usage = None if usage is None else (
+                    usage if isinstance(usage, dict)
+                    else usage.model_dump() if hasattr(usage, "model_dump") else dict(usage)
+                )
+                yield SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=content, reasoning_content=reasoning,
+                        tool_calls_delta=tcd,
+                    ),
+                    thinking=None,
+                    usage=usage,
+                    finish_reason=finish,
+                )
+        finally:  # abgebrochen oder überholt: Verbindung freigeben, sonst rechnet das Modell weiter
+            if callable(zu := getattr(raw_iter, "close", None)):
+                zu()
 
     return _adapt(raw_stream)
+
+
+def _overtake(oeffnen, ref: ModelRef):
+    """``oeffnen()`` mit Überholen: Bleibt es ``after`` Sekunden still, läuft dieselbe Anfrage parallel noch einmal; das erste
+    Ergebnis zählt, die übrigen Ströme werden geschlossen. Ein Fehler beendet die Anfrage erst, wenn keine andere mehr läuft.
+
+    Anlass 2026-12-17: TU ließ jede fünfte Anfrage 2–18 s ohne Antwort stehen, eine zweite kam sofort durch („hedged requests“,
+    Dean/Barroso, The Tail at Scale). Fehler und Wiederholungen behandelt weiter der Aufrufer."""
+    policy = resolve_overtake_policy()
+    if ref.provider not in policy.providers or policy.max_open < 2:
+        return oeffnen()
+    fertig: queue.SimpleQueue = queue.SimpleQueue()
+    schloss, vergeben = threading.Lock(), False
+
+    def lauf(nr: int) -> None:
+        nonlocal vergeben
+        try:
+            ergebnis, fehler = oeffnen(), None
+        except Exception as exc:  # noqa: BLE001 — geht an den Aufrufer
+            ergebnis, fehler = None, exc
+        with schloss:
+            zu_spaet = vergeben
+            vergeben = vergeben or fehler is None
+        if not zu_spaet:
+            fertig.put((nr, ergebnis, fehler))
+        elif ergebnis and callable(zu := getattr(ergebnis[0], "close", None)):
+            zu()
+
+    gestartet = offen = 0
+    while True:
+        if gestartet < policy.max_open:
+            gestartet += 1
+            offen += 1
+            threading.Thread(target=lauf, args=(gestartet,), daemon=True).start()
+        try:
+            nr, ergebnis, fehler = fertig.get(timeout=policy.after if gestartet < policy.max_open else None)
+        except queue.Empty:
+            print(f"[llm] {ref.provider}@{ref.model}: {policy.after * gestartet:g} s still, Anfrage {gestartet + 1} überholt", file=sys.stderr, flush=True)
+            continue
+        if fehler is None:
+            return ergebnis
+        offen -= 1
+        if not offen:
+            raise fehler
+        gestartet = policy.max_open  # eine scheiterte, die übrigen laufen noch: keine weitere starten
 
 
 def _glied_kwargs(ref: ModelRef, cfg: ResolvedConfig, request_kwargs: dict) -> dict:
@@ -1257,46 +1309,51 @@ def _start_stream(
     attempts = cfg.retry.attempts
     err: BaseException = RuntimeError("not attempted")
     request_kwargs = _glied_kwargs(ref, cfg, request_kwargs)
+
+    def oeffnen():
+        """Eine Anfrage: ``(Strom, erstes Stück mit Inhalt)``"""
+        if cfg.base_url:
+            # Gateway-Zweig (Vorfall 2026-11-04, dgx-hab-episoden): der
+            # Gateway routet per provider@model-Präfix — auch Alias-only-
+            # Instanzen (hab), die die ProviderFactory nicht kennt. Der
+            # alte Weg (create_provider mit base_url-Override) warf für
+            # Aliase ValueError "not registered" (die Factory resolved
+            # per Name, bevor das base_url-kwarg irgendwo ankam) und
+            # verheizte den Primary-Kettenplatz + 20–30 s an toten
+            # Backups pro Step (ttfb 32–44 s).
+            stream = _stream_via_openai_sdk(
+                base_url=cfg.base_url, bearer=cfg.bearer,
+                provider=ref.provider, model=ref.model,
+                bare_model=cfg.bare_model, messages=msgs,
+                temperature=cfg.temperature, max_tokens=cfg.max_tokens,
+                request_kwargs=request_kwargs,
+            )
+        else:
+            # Direkter Provider-Call (base_url None → Provider-Default,
+            # z.B. TU-Aqueduct) braucht das BARE model — aqueduct 400t auf
+            # 'tu@glm-…' („no healthy deployments", stream starb leer und
+            # die Kette fiel auf hab-qwen zurück; strukt2meta-Vorfall).
+            prov = create_provider(ref.provider, api_key=cfg.bearer)
+            request = ChatCompletionRequest(
+                messages=msgs,
+                model=ref.model,
+                temperature=cfg.temperature,
+                max_tokens=cfg.max_tokens,
+                streaming=True,
+                **request_kwargs,
+            )
+            stream = prov.stream_complete(request)
+        for chunk in stream:
+            if _chunk_has_payload(chunk):
+                return stream, chunk
+        raise RuntimeError(
+            f"empty_response: {ref.provider}@{ref.model} lieferte 0 Tokens"
+            " (200-Stream ohne Chunks — Präemption/Rate-Limit-Shadow-Verdacht)"
+        )  # stream yielded nothing; Klassifizierung: config.empty_response (transient)
+
     for attempt in range(attempts):
         try:
-            if cfg.base_url:
-                # Gateway-Zweig (Vorfall 2026-11-04, dgx-hab-episoden): der
-                # Gateway routet per provider@model-Präfix — auch Alias-only-
-                # Instanzen (hab), die die ProviderFactory nicht kennt. Der
-                # alte Weg (create_provider mit base_url-Override) warf für
-                # Aliase ValueError "not registered" (die Factory resolved
-                # per Name, bevor das base_url-kwarg irgendwo ankam) und
-                # verheizte den Primary-Kettenplatz + 20–30 s an toten
-                # Backups pro Step (ttfb 32–44 s).
-                stream = _stream_via_openai_sdk(
-                    base_url=cfg.base_url, bearer=cfg.bearer,
-                    provider=ref.provider, model=ref.model,
-                    bare_model=cfg.bare_model, messages=msgs,
-                    temperature=cfg.temperature, max_tokens=cfg.max_tokens,
-                    request_kwargs=request_kwargs,
-                )
-            else:
-                # Direkter Provider-Call (base_url None → Provider-Default,
-                # z.B. TU-Aqueduct) braucht das BARE model — aqueduct 400t auf
-                # 'tu@glm-…' („no healthy deployments", stream starb leer und
-                # die Kette fiel auf hab-qwen zurück; strukt2meta-Vorfall).
-                prov = create_provider(ref.provider, api_key=cfg.bearer)
-                request = ChatCompletionRequest(
-                    messages=msgs,
-                    model=ref.model,
-                    temperature=cfg.temperature,
-                    max_tokens=cfg.max_tokens,
-                    streaming=True,
-                    **request_kwargs,
-                )
-                stream = prov.stream_complete(request)
-            for chunk in stream:
-                if _chunk_has_payload(chunk):
-                    return stream, chunk
-            err = RuntimeError(
-                f"empty_response: {ref.provider}@{ref.model} lieferte 0 Tokens"
-                " (200-Stream ohne Chunks — Präemption/Rate-Limit-Shadow-Verdacht)"
-            )  # stream yielded nothing; Klassifizierung: config.empty_response (transient)
+            return _overtake(oeffnen, ref)
         except Exception as exc:
             err = exc
 
