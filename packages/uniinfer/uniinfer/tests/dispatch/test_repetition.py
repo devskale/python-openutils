@@ -31,6 +31,7 @@ LOOPS = {
     "newline_indent": "\n        ",
     "word": _words(1) + " ",
     "sentence": SENTENCE,
+    "paragraph": "".join(_words(12) + ". " for _ in range(6)),
     "json_row": '{"zeile": "B1", "wert": null}, ',
 }
 
@@ -43,7 +44,7 @@ def _loops(text: str, step: int) -> bool:
 @pytest.mark.parametrize("step", [1, 7, 5000])
 @pytest.mark.parametrize("unit", LOOPS.values(), ids=LOOPS)
 def test_every_kind_of_loop_is_found_however_it_is_cut(unit, step):
-    assert _loops(_words(50) + unit * (9000 // len(unit)), step)
+    assert _loops(_words(50) + unit * (9000 // len(unit) + 1), step)
 
 
 @pytest.mark.parametrize("text", [

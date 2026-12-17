@@ -17,7 +17,9 @@ Limits (env):
   Default 4000: 735 real documents and answers
   (17 M characters, padded tables, dot leaders) gave 0 false alarms, at 600
   there were 6.
-* ``UNIINFER_REPETITION_MAX_PATTERN`` — longest repeated unit. Default 400.
+* ``UNIINFER_REPETITION_MAX_PATTERN`` — longest repeated unit. Default 800:
+  a model explaining an empty list repeated three sentences (500 characters) up to the
+  output limit; from 849 on a nearly empty scanned table gave a false alarm.
 * ``UNIINFER_REPETITION_MIN_REPEATS`` — repeats of that unit. Default 10.
 """
 from __future__ import annotations
@@ -77,7 +79,7 @@ class LoopWatch:
 
     def __init__(self) -> None:
         self.min_chars = _env_int("UNIINFER_REPETITION_MIN_CHARS", 4000)
-        self.max_pattern = _env_int("UNIINFER_REPETITION_MAX_PATTERN", 400)
+        self.max_pattern = _env_int("UNIINFER_REPETITION_MAX_PATTERN", 800)
         self.min_repeats = max(2, _env_int("UNIINFER_REPETITION_MIN_REPEATS", 10))
         self._window = max(self.min_chars, self.max_pattern * self.min_repeats)
         self._tail: dict[str, str] = {}
