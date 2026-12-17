@@ -28,12 +28,20 @@ from uniinfer.errors import (
 )
 from uniinfer.proxy_services.key_usage import get_key_usage
 from uniinfer.proxy_services.stats import get_stats
+from uniinfer.proxy_services.repetition import (
+    OFF,
+    STOP,
+    RepetitionLoopError,
+    repetition_mode,
+    response_loops,
+)
 from uniinfer.proxy_services.stream_guard import (
     astream_guarded,
     empty_guard_enabled,
     empty_guard_retry_budget,
     emit_guard_alarm,
     nonstream_masked_empty,
+    report_loop,
 )
 
 logger = logging.getLogger("uniioai_proxy")
@@ -65,6 +73,8 @@ class DispatchPlan:
     # HTTP layers may set this to learn about auto-route fallbacks (headers,
     # request.state) as they happen inside the service.
     on_fallback: Optional[Callable[[str], None]] = field(default=None, repr=False)
+    # the request's own wish for the endless-loop check (header x-repetition-mode)
+    loop_mode: Optional[str] = None
 
 
 def token_hash(token: Optional[str]) -> Optional[str]:
@@ -311,6 +321,11 @@ async def guarded_complete(
                     "200 with no content",
                     status_code=502,
                 )
+            _loop_mode = repetition_mode(plan.loop_mode)
+            if _loop_mode != OFF and response_loops(full_content):
+                report_loop(plan.provider_model)
+                if _loop_mode == STOP:
+                    raise RepetitionLoopError(plan.provider_model)
             return full_content
         except RateLimitError as e:
             if _advance_chain(plan, e) is None:
@@ -357,6 +372,7 @@ async def guarded_stream_sse(
             chat_template_kwargs=chat_template_kwargs,
             extra=extra,
             usage_note=usage_note,
+            loop_mode=plan.loop_mode,
         )
         try:
             _first = await gen.__anext__()
@@ -432,6 +448,7 @@ async def guarded_stream_events(
             chat_template_kwargs=chat_template_kwargs,
             extra=extra,
             usage_note=usage_note,
+            loop_mode=plan.loop_mode,
         )
         try:
             _first = await gen.__anext__()

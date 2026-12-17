@@ -85,7 +85,7 @@
     <div style="overflow-x:auto">
       <table id="models">
         <thead><tr>
-          <th>Model</th><th>Requests</th><th>% req</th><th>Errors</th><th>Err%</th>
+          <th>Model</th><th>Requests</th><th>% req</th><th>Errors</th><th>Err%</th><th title="endless loops detected">Loops</th>
           <th>Total tok</th><th>% tok</th><th>Avg latency</th>
         </tr></thead>
         <tbody></tbody>
@@ -148,7 +148,7 @@ function render(){
   const totalTok = pm.reduce((s,m)=>s+m.total_tokens,0) || 1;
   tb.innerHTML = pm.map(m=>`<tr>
     <td>${m.model}</td><td>${fmt(m.requests)}</td><td>${(m.requests/totalReq*100).toFixed(1)}%</td>
-    <td class="${m.errors?'err':''}">${fmt(m.errors)}</td><td>${(m.error_rate*100).toFixed(1)}%</td>
+    <td class="${m.errors?'err':''}">${fmt(m.errors)}</td><td>${(m.error_rate*100).toFixed(1)}%</td><td class="${m.loops?'err':''}">${fmt(m.loops)}</td>
     <td>${fmt(m.total_tokens)}</td><td>${(m.total_tokens/totalTok*100).toFixed(1)}%</td>
     <td>${fmtDur(m.avg_latency_ms)}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:#8a93a3">no data yet</td></tr>';
   // donut: request share by model

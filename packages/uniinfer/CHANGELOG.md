@@ -8,6 +8,12 @@ adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Endlosschleifen erkennen** (Issue `uniinfer-endlosschleifen-erkennen`): Wiederholt ein Modell endlos
+  dasselbe Muster (Antwort, Denken, Werkzeug-Argumente), beendet das Gateway die Anfrage beim Anbieter und
+  meldet `code: repetition_loop`. Schaltbar je Anfrage (`x-repetition-mode: stop|report|off`) und für das
+  Gateway (`UNIINFER_REPETITION_MODE`); sichtbar als `ALARM`-Zeile und Spalte *Loops* der Statistik.
+- **Client weg → Anbieter-Anfrage endet** auch bei ganzen Antworten (bisher nur im Strom): das Modell rechnete weiter.
+
 - **LiteLLM-router model metadata (`providers/model_group_info.py`):** `list_models()` kann für Gateways auf LiteLLM-Router-Basis (TU Aqueduct) `GET /model_group/info` lesen — ein `model_info`-Block je Modell mit Kontext-/Output-Limits, `mode` und `supports_*`-Flags — und legt ihn fill-only über die kahlen `/models`-Ids (die provider-eigene Dialektik behält den Vorrang). Opt-in per `MODEL_GROUP_INFO = True` auf `OpenAICompatibleChatProvider`; TU hat es an. Non-200, Transportfehler und kaputtes JSON lassen das `/models`-Ergebnis unverändert. Live-Befund: `notes.md` 2026-12-14.
 - **`scripts/thinking-probe.py`:** die dauerhafte Messung für die Denk-Schalter-
   Logik (Issue uniinfer-tu-nothink-pin-schadet-glm-5-3, befördert aus den

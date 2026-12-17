@@ -39,3 +39,23 @@ free tier answers 200 + empty when the per-IP budget is spent (and some
 replicas do it at random — same request 10×: 3 empty). The proxy replays such
 attempts on a fresh connection (`EMPTY_COMPLETION_RETRIES`) and surfaces a real
 429 with `retry_after` once the budget is spent.
+
+## Endless loops (`repetition_loop`)
+
+A model that repeats one pattern until its output limit is cut off by the proxy
+(`proxy_services/repetition.py`; compares the text's end with itself). The
+request ends at the provider, the client gets an error with
+`code: repetition_loop` (stream: error chunk, complete answer: HTTP 502) and
+decides about retry and backup model.
+
+- **Notice it:** `journalctl -u uniioai-proxy | grep repetition_loop` (ALARM
+  line with the model), column *Loops* in `/v1/system/stats.html`, field `loops`
+  in `/v1/system/stats`.
+- **Switch it:** header `x-repetition-mode: stop | report | off` for one request,
+  `UNIINFER_REPETITION_MODE` in the service's `.env` for the gateway (default
+  `stop`, effective after a restart). `report` only counts and alarms — use it to
+  check a suspected false alarm. Limits: see the module's docstring.
+- A complete answer is checked once it has arrived; only streams are cut early.
+
+A client that hangs up ends the upstream request too, streamed or not
+(`proxy_services/disconnect.py`).

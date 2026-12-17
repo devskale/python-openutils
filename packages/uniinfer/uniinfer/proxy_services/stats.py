@@ -48,7 +48,7 @@ def _empty_counters() -> dict[str, int]:
     return {
         "req": 0, "errors": 0, "soft_errors": 0, "prompt": 0, "completion": 0,
         "total": 0, "latency_sum": 0, "latency_n": 0, "ttft_sum": 0, "ttft_n": 0,
-        "ttft_ok": 0, "ttft_slow": 0,
+        "ttft_ok": 0, "ttft_slow": 0, "loops": 0,
     }
 
 
@@ -169,6 +169,16 @@ class StatsCollector:
         except Exception:  # noqa: BLE001 — detection must never break recording
             pass
 
+    def note_loop(self, provider_model: str) -> None:
+        """Count an endless loop (the request itself is recorded by its path)."""
+        now = int(time.time())
+        for counters in (
+            self._hourly[now - (now % _HOUR)][provider_model],
+            self._daily[now - (now % _DAY)][provider_model],
+            self._totals[provider_model],
+        ):
+            counters["loops"] += 1
+
     def snapshot(self) -> None:
         """Persist current state to logs/stats.json."""
         with self._file_lock:
@@ -242,7 +252,7 @@ class StatsCollector:
             bucket_req = bucket_err = bucket_prompt = bucket_completion = bucket_total = 0
             for model, c in models.items():
                 agg = per_model[model]
-                for k in ("req", "errors", "soft_errors", "prompt", "completion", "total", "latency_sum", "latency_n", "ttft_sum", "ttft_n", "ttft_ok", "ttft_slow"):
+                for k in ("req", "errors", "soft_errors", "prompt", "completion", "total", "latency_sum", "latency_n", "ttft_sum", "ttft_n", "ttft_ok", "ttft_slow", "loops"):
                     agg[k] += c[k]
                 bucket_req += c["req"]
                 bucket_err += c["errors"]
@@ -272,6 +282,7 @@ class StatsCollector:
                 "errors": c["errors"],
                 "error_rate": round(c["errors"] / c["req"], 4) if c["req"] else 0.0,
                 "soft_errors": c["soft_errors"],
+                "loops": c["loops"],
                 "prompt_tokens": c["prompt"],
                 "completion_tokens": c["completion"],
                 "total_tokens": c["total"],

@@ -26,7 +26,9 @@ from uniinfer.proxy_schemas.chat import (
     NonStreamingChatCompletion,
     NonStreamingChoice,
 )
+from uniinfer.proxy_services.disconnect import run_while_connected
 from uniinfer.proxy_services.key_usage import get_key_usage
+from uniinfer.proxy_services.repetition import MODE_HEADER, RepetitionLoopError
 from uniinfer.proxy_services.stats import get_stats
 from uniinfer.proxy_services.streaming import (
     is_openai_strict_mode,
@@ -87,6 +89,7 @@ def create_chat_router(
                 base_url=base_url,
             )
             plan.on_fallback = _on_fallback
+            plan.loop_mode = request.headers.get(MODE_HEADER)
             provider_name = plan.provider_name
             provider_model = plan.provider_model
             target = plan.target
@@ -220,7 +223,7 @@ def create_chat_router(
             # fallback) lives in the shared core.
             from uniinfer.proxy_services.completion_dispatch import guarded_complete
 
-            full_content = await guarded_complete(
+            full_content = await run_while_connected(request, guarded_complete(
                 plan,
                 messages=messages_dict,
                 temperature=request_input.temperature,
@@ -230,7 +233,7 @@ def create_chat_router(
                 reasoning_effort=reasoning_effort,
                 chat_template_kwargs=request_input.chat_template_kwargs,
                 extra=extras,
-            )
+            ))
 
             raw_content = full_content.message.content
             tool_calls = full_content.message.tool_calls
@@ -315,6 +318,15 @@ def create_chat_router(
             )
         except HTTPException:
             raise
+        except RepetitionLoopError as e:
+            get_key_usage().note(api_bearer_token, provider_model, provider_api_key)
+            get_stats().record(
+                provider_model,
+                status=e.status_code,
+                latency_ms=(time.monotonic() - _req_t0) * 1000,
+                usage=None,
+            )
+            return JSONResponse(status_code=e.status_code, content=e.payload)
         except ProviderError as e:
             detail = f"Provider Error ({provider_name}): {e}"
             if e.response_body:

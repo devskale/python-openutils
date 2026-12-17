@@ -26,6 +26,12 @@ guard observes the wire shape itself:
   (client-disconnect-equivalent close — the relay's own finally records stats
   and releases the upstream) and retried / failed like the empty case.
 
+* **REPETITION-LOOP** — the model repeats one pattern endlessly (detection and
+  limits: :mod:`uniinfer.proxy_services.repetition`). The pass is closed at
+  once, which ends the request at the provider, and the client gets an error
+  chunk with ``code: repetition_loop``. No retry here: the client (llminvoke)
+  repeats with a higher temperature, then takes its backup model.
+
 The ``[DONE]`` terminator of each pass is held back until the verdict is
 known: on retry the next pass simply continues the SSE stream (a second
 ``role: assistant`` delta is legal, OpenAI SDK clients concatenate deltas);
@@ -59,6 +65,15 @@ from typing import Any, AsyncGenerator
 
 from uniinfer.core import ChatCompletionResponse
 from uniinfer.errors import ProviderError
+from uniinfer.proxy_services.repetition import (
+    OFF,
+    REPETITION_LOOP,
+    STOP,
+    LoopWatch,
+    loop_message,
+    loop_payload,
+    repetition_mode,
+)
 from uniinfer.proxy_services.streaming import (
     _close_upstream_stream,
     astream_response_generator,
@@ -149,20 +164,31 @@ def nonstream_masked_empty(response: ChatCompletionResponse) -> bool:
     return True
 
 
+def report_loop(provider_model: str) -> None:
+    """Make a detected loop visible: ALARM line and the ``loops`` counter in the statistics."""
+    from uniinfer.proxy_services.stats import get_stats
+
+    emit_guard_alarm(REPETITION_LOOP, provider_model, loop_message(provider_model))
+    get_stats().note_loop(provider_model)
+
+
 class _PassObserver:
     """Observes one relay pass by inspecting the SSE events it yields.
 
     Pure (no I/O) — directly unit-testable. ``observe`` takes one yielded
     relay event (an SSE frame string) and classifies it; the verdict
-    properties answer the guard's two questions: did anything contentful
-    reach the client, and did the relay itself already surface an error.
+    properties answer the guard's questions: did anything contentful reach the
+    client, did the relay itself already surface an error, and is the model
+    stuck in an endless loop.
     """
 
-    __slots__ = ("content_events", "saw_error")
+    __slots__ = ("content_events", "saw_error", "looping", "_watch")
 
-    def __init__(self) -> None:
+    def __init__(self, watch_loops: bool = True) -> None:
         self.content_events = 0
         self.saw_error = False
+        self.looping = False
+        self._watch = LoopWatch() if watch_loops else None
 
     def observe(self, event: str) -> None:
         from uniinfer.sse import sse_events
@@ -193,6 +219,8 @@ class _PassObserver:
             if delta.get("content") or delta.get("tool_calls") \
                     or delta.get("reasoning_content") or delta.get("thinking"):
                 self.content_events += 1
+                if self._watch is not None and not self.looping:
+                    self.looping = self._watch.feed_delta(delta)
                 return
 
     @property
@@ -217,6 +245,7 @@ async def astream_guarded(
     chat_template_kwargs: dict | None = None,
     extra: dict | None = None,
     usage_note=None,
+    loop_mode: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Relay ``astream_response_generator`` with empty-stream protection.
 
@@ -229,7 +258,9 @@ async def astream_guarded(
     retries = empty_guard_retry_budget()
     stall_s = max(0.0, _env_float("UNIINFER_FIRST_TOKEN_STALL_S", 30.0))
 
-    if not detect and stall_s <= 0:
+    loop_mode = repetition_mode(loop_mode)
+
+    if not detect and stall_s <= 0 and loop_mode == OFF:
         async for event in astream_response_generator(
             target=target, messages=messages, temp=temp, max_tok=max_tok,
             tools=tools, tool_choice=tool_choice, request_id=request_id,
@@ -247,7 +278,7 @@ async def astream_guarded(
 
     while True:
         _pass_t0 = time.monotonic()
-        observer = _PassObserver()
+        observer = _PassObserver(watch_loops=loop_mode != OFF)
         # First event of the pass is HELD until a second event proves the pass
         # is alive. The relay's priming phase absorbs cancellation (its
         # ``except BaseException`` turns an aborted pull into an early welcome
@@ -295,6 +326,8 @@ async def astream_guarded(
                 observer.observe(event)
                 yield event
                 yielded = True
+                if observer.looping and loop_mode == STOP:
+                    break
         except _StallAborted:
             stalled = True
         except StopAsyncIteration:
@@ -306,6 +339,12 @@ async def astream_guarded(
             # client disconnect would.
             await _close_upstream_stream(inner)
 
+        if observer.looping:
+            report_loop(model_name)
+            if loop_mode == STOP:
+                yield f"data: {json.dumps(loop_payload(loop_message(model_name)))}\n\n"
+                yield "data: [DONE]\n\n"
+                return
         if stalled:
             emit_guard_alarm(
                 "first_token_stall",

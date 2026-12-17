@@ -19,7 +19,9 @@ from uniinfer.proxy_services.completion_dispatch import (
     normalize_roles,
     resolve_dispatch,
 )
+from uniinfer.proxy_services.disconnect import run_while_connected
 from uniinfer.proxy_services.key_usage import get_key_usage
+from uniinfer.proxy_services.repetition import MODE_HEADER
 from uniinfer.responses_translate import (
     ResponsesEventEmitter,
     completion_to_response,
@@ -120,6 +122,7 @@ def create_responses_router(parse_provider_model) -> APIRouter:
                 api_bearer_token,
                 own_key=request.headers.get("x-provider-key"),
             )
+            plan.loop_mode = request.headers.get(MODE_HEADER)
             request.state.provider_model = plan.provider_model
             if plan.routed_model:
                 request.state.routed_model = plan.routed_model
@@ -173,14 +176,14 @@ def create_responses_router(parse_provider_model) -> APIRouter:
                     },
                 )
 
-            full_content = await guarded_complete(
+            full_content = await run_while_connected(request, guarded_complete(
                 plan,
                 messages=messages,
                 temperature=chat["temperature"],
                 max_tokens=chat["max_tokens"],
                 tools=chat["tools"],
                 tool_choice=chat["tool_choice"],
-            )
+            ))
             response_obj = completion_to_response(full_content, plan.provider_model)
             meter(200, None, response_obj.get("usage"))
             headers = (
