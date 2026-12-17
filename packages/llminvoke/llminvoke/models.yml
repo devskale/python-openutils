@@ -279,6 +279,7 @@ packages:
     tasks:
       unterschriften: {temperature: 0, thinking: off}  # wer muss was unterschreiben, einmal je Kriterium
       schwellenwerte: {temperature: 0, thinking: off}  # welche Grenzwerte gelten, einmal je Kriterium
+      pruefebene: {temperature: 0, thinking: off}  # am Angebot oder erst im Vergleich entscheidbar, einmal je Kriterium
       kriterien:
         # 2026-10-30 (User): GLM 5.3 744B als Grossmodell für den AAB-Review
         # (offene Dokumente). Zuvor hab@qwen3.6-35b (2026-10-22, 397b parkte).
