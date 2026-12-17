@@ -162,7 +162,9 @@ default:
   # 0,5-0,7 s / ~340 chars/s vs. Aqueduct ttfb 20-31 s / Trickle-Bis 19 min.
   # BEKANNTES RISIKO (22.10.): eine Synthese (10,7k-Token-Prompt) bekam 5x LEER
   # von der DGX — Aqueduct-Backup faengt (erster Backup-Eintrag, invers).
-  model: hab@qwen3.6-35b
+  # 2026-12-17 (Owner: „hab modelle sind temporär zumindest 24 stunden weg“): vorübergehend TU statt hab,
+  # auch bei den Aufgaben unten. Zurück: git revert dieses Commits, dann ./k.sh katalog.
+  model: tu@qwen-3.8-27b
   # Backup-Kette (ADR 0004 §4): transient erschöpft / permanent → nächstes Glied.
   # Der Schnell-Schalter ist die Box-models.yml (metarepo-Root, KONTEXT_MODELS_YML,
   # `model:`-Zeile, mtime-Reload, kein Restart; Issue clients-yml-abschaltung);
@@ -171,7 +173,7 @@ default:
     # 2026-11-16 (Owner): tu@qwen-3.6-35b-vllm ENTFERNT — Deployment dauerhaft
     # weg ("no healthy deployments"), jeden Fehlversuch totschlagen kostet
     # nur Zeit. Kette jetzt hab → 3.8-27b.
-    - tu@qwen-3.8-27b
+    - tu@deepseek-v4-vision-exp-284b
     # 2026-10-30 (User): gemini-flash-lite ENTFERNT — nicht DSGVO-konform.
     # 2026-11-26 (User): Gemini GANZ raus — Katalog und Team-Einstellungen
     # führen nur mehr tu@/hab@-Modelle (und DSGVO-freie Dritte).
@@ -217,10 +219,10 @@ packages:
       # API (vLLM-Endpunkt hab=DGX) — kein lokales Binary. Visuelles Lesen
       # der Seitenbilder: Qwen3.6-35B (User 2026-10-30).
       vlm:
-        model: hab@qwen3.6-35b
+        model: tu@qwen-3.8-27b
         max_tokens: 8192  # ganzseitige VLM-Neuschreibungen (polish) — 4k clippt dichte Scan-Seiten
       decision:                    # System-One-Decision (llminvoke.decide)
-        model: &entscheidung hab@LiquidAI/d1-2B  # einzige Stelle für ALLE Entscheidungsaufgaben (Anker) · Garbling-Adjudikation (preflight Tier 3)
+        model: &entscheidung tu@d1-3b  # einzige Stelle für ALLE Entscheidungsaufgaben (Anker) · Garbling-Adjudikation (preflight Tier 3)
   robotni_arq:
     tasks:
       # System-One-Decision (llminvoke.decide) — Fehlerklasse unvertrauter Job-
@@ -232,7 +234,7 @@ packages:
     # Testdokumente aus Kriterien (fakerdocs.kriterien, 2026-12-11, Owner: „use tu@deepseek“,
     # „temp 0.7, maxtokens 32k“). Erfundene Inhalte — kein DSGVO-Zwang nötig, tu/hab sind es ohnehin.
     model: tu@deepseek-v4-vision-exp-284b
-    backups: [hab@qwen3.6-35b]
+    backups: [tu@qwen-3.8-27b]
     max_tokens: 32000
     temperature: 0.7
     thinking: off
@@ -245,15 +247,15 @@ packages:
     tasks:
       fnamer:
         model: tu@qwen-3.8-27b  # 2026-11-26 (User): nur hab@/tu@ — war openrouter@google/gemma-3-27b-it:free
-        backups: [hab@qwen3.6-35b]  # 2026-12-03 (Owner: jede Kette ein Zweitmodell) — erbte sonst tu@qwen = sich selbst
+        backups: [tu@deepseek-v4-vision-exp-284b]  # 2026-12-03 (Owner: jede Kette ein Zweitmodell) — erbte sonst tu@qwen = sich selbst
       blank:
-        model: hab@qwen3.6-35b
+        model: tu@qwen-3.8-27b
       # Angaben finden und einordnen (md2blank/kategorien.py, 2026-12-14): das Sprachmodell sammelt nur
       # Kandidaten (gemessen: hab@qwen3.6-35b, tu@qwen-3.8-27b und tu@deepseek gleich gut, 0,6 s je Aufruf),
       # das Entscheidungsmodell ordnet jede Fundstelle ein.
       sammeln:
         model: tu@qwen-3.8-27b
-        backups: [hab@qwen3.6-35b]
+        backups: [tu@deepseek-v4-vision-exp-284b]
         temperature: 0
       einordnen:
         model: *entscheidung
