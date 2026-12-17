@@ -335,6 +335,9 @@ packages:
       # Rolle, Zertifikatsbezeichnung oder ein anderer (agentos auditflow/unterzeichner.py).
       unterzeichner:
         model: *entscheidung
+      # System-One-Decision: Was sagt ein freier Eintrag im Preisblatt, „in Pos. 2 enthalten“ oder „auf Anfrage“ (agentos preisblatt2/eintraege.yml).
+      preiseintrag:
+        model: *entscheidung
       stepRetrieve: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
