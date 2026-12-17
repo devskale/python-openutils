@@ -32,7 +32,7 @@ Upstream-Bearer weitergereicht.
 from __future__ import annotations
 
 import json
-from typing import Any
+import time
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -97,16 +97,14 @@ def _resolve_dialect(bare_model: str, body: dict) -> tuple[str | None, JSONRespo
     """
     payload_dialect = _dialect_from_body(body)
     if payload_dialect is None:
-        return None, JSONResponse(
-            {"error": "systemone body must contain 'questions' (decision) "
-                      "or 'fields' (extraction)"}, status_code=400)
+        return None, _error(400, "systemone body must contain 'questions' (decision) "
+                                 "or 'fields' (extraction)")
     catalog_type = _catalog_systemone_type(bare_model)
     if catalog_type is not None and catalog_type != payload_dialect:
-        return None, JSONResponse(
-            {"error": f"model '{bare_model}' is typed '{catalog_type}' in the "
-                      f"catalog; body carries a {payload_dialect} payload "
-                      f"({'fields' if payload_dialect == 'extraction' else 'questions'})"},
-            status_code=400)
+        return None, _error(
+            400, f"model '{bare_model}' is typed '{catalog_type}' in the "
+                 f"catalog; body carries a {payload_dialect} payload "
+                 f"({'fields' if payload_dialect == 'extraction' else 'questions'})")
     return payload_dialect, None
 
 
@@ -128,7 +126,6 @@ async def _instance_model_ids(base: str, headers: dict[str, str]) -> "frozenset[
     fail-open (z.B. CF-Instanzen mit ``systemone_path='/{model}'``, wo
     /models keine verlässliche Instanz-Liste liefert).
     """
-    import time
     now = time.monotonic()
     hit = _instance_models_cache.get(base)
     if hit is not None and hit[0] > now:
@@ -175,18 +172,43 @@ def _same_model(served: str, requested: str) -> bool:
     return served.rsplit("/", 1)[-1].casefold() == requested.rsplit("/", 1)[-1].casefold()
 
 
-def _unify_confidence(payload) -> None:
-    """``confidence`` einer Auswahl = Wahrscheinlichkeit der gewählten Klasse.
+_ERROR_TYPES = {400: "invalid_request_error", 401: "authentication_error", 403: "permission_error",
+                404: "not_found_error", 429: "rate_limit", 504: "timeout_error"}
 
-    Anbieter rechnen das Feld verschieden (hab: genau dieser Wert; TU Aqueduct:
-    ein eigenes Maß, 0,982 bei p = 0,989) — Schwellen der Aufrufer gälten sonst
-    nur für einen Anbieter.
-    """
-    answers = payload.get("answers") if isinstance(payload, dict) else None
-    for a in answers.values() if isinstance(answers, dict) else ():
-        probs = a.get("probabilities") if isinstance(a, dict) else None
-        if isinstance(probs, dict) and "confidence" in a and a.get("choice") in probs:
-            a["confidence"] = probs[a["choice"]]
+
+def _error(status: int, message: str, retry_after: str | None = None, **extra) -> JSONResponse:
+    """Jeder Fehler in EINER Form: ``{"error": {message, type, code}}`` wie im Chat-Weg."""
+    default = "upstream_error" if status >= 500 else "invalid_request_error"
+    return JSONResponse(
+        {"error": {"message": message, "type": _ERROR_TYPES.get(status, default), "code": status, **extra}},
+        status_code=status, headers={"Retry-After": retry_after} if retry_after else None)
+
+
+def _upstream_message(payload) -> str:
+    """Fehlertext aus den Formen der Anbieter (OpenAI, FastAPI, Cloudflare, Klartext)."""
+    if isinstance(payload, dict):
+        for found in (payload.get("error"), payload.get("detail"), payload.get("errors"), payload.get("raw")):
+            if isinstance(found, list) and found:
+                found = found[0]
+            if isinstance(found, dict):
+                found = found.get("message") or json.dumps(found, ensure_ascii=False)
+            if found:
+                return str(found)
+    return json.dumps(payload, ensure_ascii=False)[:2000]
+
+
+def _record(token, provider_model: str, upstream_key, response: JSONResponse, usage, started: float) -> None:
+    """Zählung wie im Chat-Weg: Verbrauch je Schlüssel und Statistik je Modell."""
+    from uniinfer.proxy_services.key_usage import get_key_usage
+    from uniinfer.proxy_services.stats import get_stats
+
+    get_key_usage().note(token, provider_model, upstream_key)
+    u = usage if isinstance(usage, dict) else {}
+    get_stats().record(
+        provider_model, status=response.status_code, latency_ms=(time.monotonic() - started) * 1000,
+        usage={"prompt_tokens": u.get("prompt_tokens", u.get("input_tokens")),
+               "completion_tokens": u.get("completion_tokens", u.get("output_tokens")),
+               "total_tokens": u.get("total_tokens")})
 
 
 def create_systemone_router(
@@ -202,13 +224,11 @@ def create_systemone_router(
         try:
             body = await request.json()
         except Exception:
-            return JSONResponse({"error": "body must be JSON"}, status_code=400)
+            return _error(400, "body must be JSON")
 
         model = body.get("model")
         if not model:
-            return JSONResponse(
-                {"error": "field 'model' ('alias@model') is required"},
-                status_code=400)
+            return _error(400, "field 'model' ('alias@model') is required")
 
         if parse_provider_model is not None:
             alias, bare_model = parse_provider_model(model)
@@ -218,8 +238,7 @@ def create_systemone_router(
         try:
             spec = resolve_instance(alias)
         except Exception as e:
-            return JSONResponse({"error": f"unknown instance '{alias}': {e}"},
-                                status_code=404)
+            return _error(404, f"unknown instance '{alias}': {e}")
 
         dialect, dialect_err = _resolve_dialect(bare_model, body)
         if dialect_err is not None:
@@ -234,7 +253,7 @@ def create_systemone_router(
             try:
                 upstream_key = verify_provider_access(api_bearer_token, alias)
             except Exception as e:
-                return JSONResponse({"error": str(e)}, status_code=401)
+                return _error(getattr(e, "status_code", None) or 401, str(getattr(e, "detail", None) or e))
         else:
             try:
                 from credgoo import get_api_key as _gk
@@ -245,12 +264,13 @@ def create_systemone_router(
         base = _systemone_base(spec)
         if not base:
             if dialect != "decision":
-                return JSONResponse(
-                    {"error": f"extraction models need a native instance "
-                              f"(base_url); chat-wrap only serves decision — "
-                              f"extraction generates no output tokens"},
-                    status_code=400)
-            return await _chat_wrap(alias, bare_model, body, upstream_key)
+                return _error(400, "extraction models need a native instance "
+                                   "(base_url); chat-wrap only serves decision — "
+                                   "extraction generates no output tokens")
+            started = time.monotonic()
+            response, usage = await _chat_wrap(alias, bare_model, body, upstream_key)
+            _record(api_bearer_token, model, upstream_key, response, usage, started)
+            return response
 
         forward = {k: v for k, v in body.items() if k != "model"}
         forward["model"] = bare_model  # bare id — Upstreams kennen kein alias@
@@ -266,12 +286,9 @@ def create_systemone_router(
         probe_headers = {"Authorization": f"Bearer {upstream_key}"} if upstream_key else {}
         served = await _instance_model_ids(base, probe_headers)
         if served is not None and bare_model not in served:
-            return JSONResponse(
-                {"error": f"model '{bare_model}' is not served by instance "
-                          f"'{alias}' (serves: {', '.join(sorted(served))})"},
-                status_code=404)
+            return _error(404, f"model '{bare_model}' is not served by instance "
+                               f"'{alias}' (serves: {', '.join(sorted(served))})")
 
-        from uniinfer.core import _shared_async_client
         # Systemone-Ziel: Default /systemone-Suffix; Overlay kann pro Instanz
         # überschreiben ("" = base_url AS-IS, "/{model}" = Modell im Pfad —
         # eine Instanz pro Endpoint, z.B. CF Workers AI /ai/run).
@@ -280,36 +297,44 @@ def create_systemone_router(
             so_path = "/systemone"
         if "{model}" in so_path:
             so_path = so_path.replace("{model}", bare_model.lstrip("/"))
-        url = f"{base}{so_path}"
+        started = time.monotonic()
+        response, usage = await _native(f"{base}{so_path}", forward, headers, bare_model)
+        _record(api_bearer_token, model, upstream_key, response, usage, started)
+        return response
+
+    async def _native(url, forward, headers, bare_model):
+        """1:1 an den nativen Endpunkt → (Antwort, usage)."""
+        from uniinfer.core import _shared_async_client
         try:
-            client = _shared_async_client()
-            resp = await client.post(url, json=forward, headers=headers, timeout=60)
+            resp = await _shared_async_client().post(url, json=forward, headers=headers, timeout=60)
         except httpx.TimeoutException:
-            return JSONResponse({"error": f"upstream timeout at {url}"}, status_code=504)
+            return _error(504, f"upstream timeout at {url}"), None
         except Exception as e:
-            return JSONResponse({"error": f"upstream error: {e}"}, status_code=502)
+            return _error(502, f"upstream error: {e}"), None
 
         try:
             payload = resp.json()
         except Exception:
             payload = {"raw": resp.text[:2000]}
+        if resp.status_code >= 400:
+            # Wartezeit des Anbieters weitergeben: der Aufrufer richtet seine Pause danach.
+            retry_after = getattr(resp, "headers", {}).get("retry-after")
+            return _error(resp.status_code, _upstream_message(payload), retry_after), None
         # CF Workers AI wickelt System-One-Antworten in {success, result: …} —
         # für Consumer-Einheitlichkeit heben: flacher {answers, usage}-Shape
         # wie native vLLM/jev-Endpoints.
         if (isinstance(payload, dict) and payload.get("success") is True
                 and isinstance(payload.get("result"), dict)):
             payload = payload["result"]
+        usage = payload.get("usage") if isinstance(payload, dict) else None
         # Rauchmelder Silent Rerouting: antwortet das Backend als ANDERES
         # Modell als angefragt (Ignorieren des model-Felds, falscher Tunnel),
         # war der Request falsch geroutet — nicht still durchreichen.
         if (isinstance(payload, dict) and payload.get("model")
                 and not _same_model(str(payload["model"]), bare_model)):
-            return JSONResponse(
-                {"error": f"upstream served model '{payload['model']}' but "
-                          f"'{bare_model}' was requested"},
-                status_code=502)
-        _unify_confidence(payload)
-        return JSONResponse(payload, status_code=resp.status_code)
+            return _error(502, f"upstream served model '{payload['model']}' but "
+                               f"'{bare_model}' was requested"), usage
+        return JSONResponse(payload, status_code=resp.status_code), usage
 
     async def _chat_wrap(alias, bare_model, body, api_key):
         """Fallback für Instanzen ohne natives /systemone (built-ins wie
@@ -317,36 +342,37 @@ def create_systemone_router(
         durch den Chat-Pfad des Providers (Target), Antwort-Content als JSON
         zurück im Systemone-Shape. Content = {answers: …} ODER direkt das
         Answers-Objekt (Jev-Dialekt). Nur für Decision-Modelle — der Router
-        lehnt Extraction-Dialekt vor diesem Wrap ab."""
+        lehnt Extraction-Dialekt vor diesem Wrap ab. → (Antwort, usage)"""
         from uniinfer.completion import Target
+        from uniinfer.errors import RateLimitError
 
         wrap_payload = {"state": body.get("state"), "questions": body.get("questions")}
         try:
             target = Target(f"{alias}@{bare_model}", api_key)
             resp = await target.acomplete(
                 [{"role": "user", "content": json.dumps(wrap_payload)}])
+        except RateLimitError as e:
+            wait = getattr(e, "retry_after", None)
+            return _error(429, f"chat-wrap upstream error: {e}", str(max(1, int(wait))) if wait else None), None
         except Exception as e:
-            return JSONResponse(
-                {"error": f"chat-wrap upstream error: {e}"}, status_code=502)
+            return _error(502, f"chat-wrap upstream error: {e}"), None
+
+        usage = getattr(resp, "usage", None)
+        usage = usage if isinstance(usage, dict) and usage else None
 
         content = getattr(getattr(resp, "message", None), "content", None)
         if not content or not isinstance(content, str):
-            return JSONResponse(
-                {"error": "chat-wrap: upstream returned no content"},
-                status_code=502)
+            return _error(502, "chat-wrap: upstream returned no content"), usage
         try:
             parsed = json.loads(content)
         except json.JSONDecodeError:
-            return JSONResponse(
-                {"error": "chat-wrap: upstream content is not JSON "
-                          "(model speaks no Systemone dialect)",
-                 "content": content[:200]}, status_code=502)
+            return _error(502, "chat-wrap: upstream content is not JSON "
+                               "(model speaks no Systemone dialect)", content=content[:200]), usage
 
         answers = parsed.get("answers") if isinstance(parsed, dict) and "answers" in parsed else parsed
         out = {"model": f"{alias}@{bare_model}", "answers": answers}
-        usage = getattr(resp, "usage", None)
-        if isinstance(usage, dict) and usage:
+        if usage:
             out["usage"] = usage
-        return JSONResponse(out)
+        return JSONResponse(out), usage
 
     return router

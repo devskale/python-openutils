@@ -80,7 +80,14 @@ wird vom Router geflattet.
 | Katalog-Typ ≠ Payload-Dialekt | 400 (nennt den Katalog-Typ) |
 | Extraction auf chat-wrap-Instanz | 400 („needs a native instance") |
 | Unbekannter Alias | 404 |
-| Upstream-Timeout / -Fehler | 504 / 502 |
+| Upstream nicht erreichbar / Timeout | 502 / 504 |
+| Upstream antwortet mit Fehler | dessen Status, `Retry-After` wird weitergegeben |
+
+Jeder Fehler hat die Form `{"error": {"message", "type", "code"}}`. Jede Anfrage an einen Upstream zählt
+in Statistik und Limit-Anzeige wie ein Chat-Aufruf.
+
+`confidence` kommt unverändert vom Modell und ist je Anbieter anders berechnet. Schwellen deshalb auf
+`probabilities[choice]` setzen.
 
 ## Ein Modell/ eine Instanz ergänzen
 

@@ -85,7 +85,7 @@ def test_missing_model_400():
     c = _app(None)
     r = c.post("/v1/systemone", json={"state": {}, "questions": {}})
     assert r.status_code == 400
-    assert "model" in r.json()["error"]
+    assert "model" in r.json()["error"]["message"]
 
 
 def test_api_key_instance_requires_token(monkeypatch):
@@ -211,7 +211,7 @@ def test_chat_wrap_non_json_content_502(monkeypatch):
                headers={"authorization": "Bearer caller"},
                json={"model": "opencode@jev-1.13", "state": {}, "questions": {}})
     assert r.status_code == 502
-    assert "Systemone dialect" in r.json()["error"]
+    assert "Systemone dialect" in r.json()["error"]["message"]
 
 
 def test_systemone_path_override(monkeypatch):
@@ -369,7 +369,7 @@ def test_extraction_on_chatwrap_400(monkeypatch):
                json={"model": "cloudflare@@cf/cloudflare/clairic",
                      "state": {"s": 1}, "fields": {"x": {"type": "boolean"}}})
     assert r.status_code == 400
-    assert "native instance" in r.json()["error"]
+    assert "native instance" in r.json()["error"]["message"]
 
 
 def test_body_without_questions_or_fields_400(monkeypatch):
@@ -378,7 +378,7 @@ def test_body_without_questions_or_fields_400(monkeypatch):
     r = c.post("/v1/systemone", json={"model": "cfrun@cf/cloudflare/clairic",
                                       "state": {}})
     assert r.status_code == 400
-    assert "questions" in r.json()["error"] and "fields" in r.json()["error"]
+    assert "questions" in r.json()["error"]["message"] and "fields" in r.json()["error"]["message"]
 
 
 def test_dialect_mismatch_catalog_400(monkeypatch):
@@ -400,7 +400,7 @@ def test_dialect_mismatch_catalog_400(monkeypatch):
         "model": "d3mini@vllm-sr/d3-mini",
         "state": {}, "fields": {"x": {"type": "boolean"}}})
     assert r.status_code == 400
-    assert "decision" in r.json()["error"]
+    assert "decision" in r.json()["error"]["message"]
 
 
 def _vorlage_als_typ_tabelle(monkeypatch):
@@ -423,7 +423,7 @@ def test_clairic_typed_extraction_in_catalog(monkeypatch):
         "model": "cfrun@cf/cloudflare/clairic",
         "state": {}, "questions": {"q": {"type": "noul"}}})
     assert r.status_code == 400
-    assert "extraction" in r.json()["error"]
+    assert "extraction" in r.json()["error"]["message"]
 
 
 def test_catalog_lookup_normalizes_leading_at(monkeypatch):
@@ -437,7 +437,7 @@ def test_catalog_lookup_normalizes_leading_at(monkeypatch):
         "model": "cfrun@@cf/cloudflare/clairic",
         "state": {}, "questions": {"q": {"type": "noul"}}})
     assert r.status_code == 400
-    assert "extraction" in r.json()["error"]
+    assert "extraction" in r.json()["error"]["message"]
 
 
 def test_token_scope_resolves_alias_to_provider(monkeypatch):
@@ -535,7 +535,7 @@ def test_unserved_model_rejected_404(monkeypatch):
     r = c.post("/v1/systemone", json={
         "model": "habtest@qwen3.6-35b", "state": {}, "questions": {"q": {}}})
     assert r.status_code == 404, r.text
-    err = r.json()["error"]
+    err = r.json()["error"]["message"]
     assert "not served" in err and "qwen3.6-35b" in err
     assert "LiquidAI/d1-2B" in err  # sagt, was die Instanz STATDESSEN bedient
     assert captured["post_calls"] == 0  # nie weitergeleitet
@@ -577,7 +577,7 @@ def test_model_echo_mismatch_502(monkeypatch):
     r = c.post("/v1/systemone", json={
         "model": "habecho@qwen3.6-35b", "state": {}, "questions": {"q": {}}})
     assert r.status_code == 502, r.text
-    err = r.json()["error"]
+    err = r.json()["error"]["message"]
     assert "LiquidAI/d1-2B" in err and "qwen3.6-35b" in err
 
 
@@ -627,13 +627,66 @@ def test_native_provider_still_detects_other_model(monkeypatch, native_provider)
     assert r.status_code == 502, r.text
 
 
-def test_confidence_is_probability_of_the_choice():
-    """Ein Feld, eine Bedeutung — gleich wie der Anbieter es rechnet."""
-    from uniinfer.proxy_routers.systemone import _unify_confidence
+# ── Verhalten wie im Chat-Weg: Wartezeit, Fehlerform, Zählung ──────────
 
-    payload = {"answers": {
-        "c": {"type": "choice", "choice": "a", "confidence": 0.5, "probabilities": {"a": 0.8, "b": 0.2}},
-        "n": {"type": "noul", "noul": 0.9}}}
-    _unify_confidence(payload)
-    assert payload["answers"]["c"]["confidence"] == 0.8
-    assert payload["answers"]["n"] == {"type": "noul", "noul": 0.9}
+
+def _upstream(monkeypatch, status, payload, headers=None):
+    """Keyless-Instanz vor einem Upstream mit fester Antwort; liefert (Client-Antwort, Zählungen)."""
+    import httpx
+    from uniinfer.proxy_services import key_usage, stats
+
+    spec = _spec("upstream")
+    monkeypatch.setattr("uniinfer.proxy_routers.systemone.resolve_instance", lambda a: spec)
+    monkeypatch.setattr("uniinfer.proxy_routers.systemone.instance_requires_api_key", lambda a: False)
+
+    def antwort(req):
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": KURZNAME}]})
+        return httpx.Response(status, json=payload, headers=headers or {})
+
+    monkeypatch.setattr("uniinfer.core._shared_async_client",
+                        lambda: httpx.AsyncClient(transport=httpx.MockTransport(antwort)))
+    counted = {"keys": [], "stats": []}
+    monkeypatch.setattr(type(key_usage.get_key_usage()), "note",
+                        lambda self, token, model, key=None: counted["keys"].append(model))
+    monkeypatch.setattr(type(stats.get_stats()), "record",
+                        lambda self, model, **kw: counted["stats"].append((model, kw)))
+    r = _app(None).post("/v1/systemone", json={
+        "model": f"upstream@{KURZNAME}", "state": "", "questions": {"q": {}}})
+    return r, counted
+
+
+def test_retry_after_reaches_the_caller(monkeypatch):
+    r, _ = _upstream(monkeypatch, 429, {"error": {"message": "zu schnell"}}, {"Retry-After": "7"})
+    assert r.status_code == 429
+    assert r.headers["retry-after"] == "7"
+
+
+@pytest.mark.parametrize("payload", [
+    {"error": {"message": "Grund"}}, {"error": "Grund"}, {"detail": "Grund"},
+    {"success": False, "errors": [{"code": 1, "message": "Grund"}]}])
+@pytest.mark.parametrize("status", [400, 429, 500])
+def test_upstream_errors_have_one_shape(monkeypatch, status, payload):
+    r, _ = _upstream(monkeypatch, status, payload)
+    assert r.status_code == status
+    assert r.json()["error"]["message"] == "Grund"
+    assert r.json()["error"]["code"] == status and r.json()["error"]["type"]
+
+
+@pytest.mark.parametrize("status", [200, 429])
+def test_every_upstream_request_is_counted(monkeypatch, status):
+    _, counted = _upstream(monkeypatch, status, {"answers": {}, "usage": {"input_tokens": 9, "output_tokens": 1}})
+    model = f"upstream@{KURZNAME}"
+    assert counted["keys"] == [model]
+    (name, kw), = counted["stats"]
+    assert name == model and kw["status"] == status
+    if status == 200:
+        assert kw["usage"]["prompt_tokens"] == 9 and kw["usage"]["completion_tokens"] == 1
+
+
+def test_native_answer_passes_unchanged(monkeypatch):
+    """confidence ist ein eigenes Feld des Modells — das Gateway rechnet es nicht um."""
+    answer = {"answers": {"c": {"type": "choice", "choice": "a", "confidence": 0.5,
+                                "probabilities": {"a": 0.8, "b": 0.2}}}}
+    r, _ = _upstream(monkeypatch, 200, answer)
+    assert r.json() == answer
