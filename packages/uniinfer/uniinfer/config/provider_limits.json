@@ -134,6 +134,7 @@
   "requests_per_day": 15000,
   "request_multipliers": {
    "qwen-3.8-27b": 0.5,
+   "d1-3b": 0.2,
    "vision": 0.5,
    "ocr": 0.5
   },

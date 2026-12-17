@@ -579,3 +579,61 @@ def test_model_echo_mismatch_502(monkeypatch):
     assert r.status_code == 502, r.text
     err = r.json()["error"]
     assert "LiquidAI/d1-2B" in err and "qwen3.6-35b" in err
+
+
+# ── Nativer Weg über die Anbieter-Konfiguration (config/systemone.json) ─────
+
+KURZNAME, VOLLER_NAME, FREMDES_MODELL = "modell-a", "Hersteller/Modell-A", "Hersteller/Modell-B"
+
+
+@pytest.fixture(params=["anbieter", "alias"])
+def native_provider(request):
+    """(Alias, Anbieter) je nativ geführtem Anbieter — aus der Konfiguration, nicht aus dem Test."""
+    from uniinfer.config import providers
+
+    provider = next(p for p, v in providers._SYSTEMONE.items() if v.get("native"))
+    return (provider if request.param == "anbieter" else f"{provider}-zweitkonto"), provider
+
+
+def _ask_native(monkeypatch, alias, provider, response_model):
+    """Instanz OHNE base_url; der Upstream führt KURZNAME und meldet sich als ``response_model``."""
+    captured = _native_probe_setup(
+        monkeypatch, alias, models_result={"data": [{"id": KURZNAME}]},
+        response_model=response_model)
+    spec = InstanceSpec(alias=alias, provider=provider, is_builtin=alias == provider,
+                        base_url=None, requires_api_key=False)
+    monkeypatch.setattr("uniinfer.proxy_routers.systemone.resolve_instance",
+                        lambda a: spec)
+    return captured, _app(None).post("/v1/systemone", json={
+        "model": f"{alias}@{KURZNAME}", "state": "", "questions": {"q": {}}})
+
+
+def test_native_provider_skips_chat_wrap(monkeypatch, native_provider):
+    """Geht nativ an die Adresse des Anbieters, auch über einen Alias — und der
+    volle Modellname im Echo gilt als dasselbe Modell."""
+    from uniinfer.factory import ProviderFactory
+
+    alias, provider = native_provider
+    captured, r = _ask_native(monkeypatch, alias, provider, VOLLER_NAME)
+    assert r.status_code == 200, r.text
+    assert captured["post_calls"] == 1
+    base = ProviderFactory.get_provider_class(provider)._DEFAULT_BASE_URL
+    assert captured["get_url"] == f"{base}/models"
+
+
+def test_native_provider_still_detects_other_model(monkeypatch, native_provider):
+    """Die gelockerte Schreibweise verdeckt kein fremdes Modell."""
+    _, r = _ask_native(monkeypatch, *native_provider, FREMDES_MODELL)
+    assert r.status_code == 502, r.text
+
+
+def test_confidence_is_probability_of_the_choice():
+    """Ein Feld, eine Bedeutung — gleich wie der Anbieter es rechnet."""
+    from uniinfer.proxy_routers.systemone import _unify_confidence
+
+    payload = {"answers": {
+        "c": {"type": "choice", "choice": "a", "confidence": 0.5, "probabilities": {"a": 0.8, "b": 0.2}},
+        "n": {"type": "noul", "noul": 0.9}}}
+    _unify_confidence(payload)
+    assert payload["answers"]["c"]["confidence"] == 0.8
+    assert payload["answers"]["n"] == {"type": "noul", "noul": 0.9}

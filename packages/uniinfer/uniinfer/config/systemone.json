@@ -1,0 +1,6 @@
+{
+ "_doc": "System-One-Fähigkeiten je Anbieter (ausgeliefert, wie provider_limits.json — diese Datei ändern, nicht den Code). native = der Anbieter bedient /systemone selbst: der Router leitet 1:1 an dessen Adresse weiter, auch für alle Aliasse des Anbieters, statt die Frage als Chat-Nachricht zu verpacken. Nur eintragen, was live geprüft ist (tu: Aqueduct, 2026-12-17).",
+ "tu": {
+  "native": true
+ }
+}

@@ -307,3 +307,21 @@ def get_nothink_prompt_pin_models(provider_id: str) -> frozenset:
     Only models listed here are pinned."""
     models = _THINKING_SWITCHES.get(provider_id, {}).get("nothink_prompt_pin", [])
     return frozenset(str(m).lower() for m in models)
+
+
+# System-One-Fähigkeiten je Anbieter (systemone.json)
+_SYSTEMONE_FILE = _Path(__file__).parent / "systemone.json"
+
+
+def _load_systemone() -> dict:
+    """systemone.json ohne Nicht-Anbieter-Schlüssel (``_doc``)."""
+    with open(_SYSTEMONE_FILE, encoding="utf-8") as f:
+        return {k: v for k, v in _json.load(f).items() if not k.startswith("_")}
+
+
+_SYSTEMONE = _load_systemone()
+
+
+def has_native_systemone(provider_id: str) -> bool:
+    """Bedient der Anbieter ``/systemone`` selbst (Konfiguration, nicht Code)?"""
+    return bool(_SYSTEMONE.get(provider_id, {}).get("native"))

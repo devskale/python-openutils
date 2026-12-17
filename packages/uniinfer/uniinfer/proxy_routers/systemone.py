@@ -15,8 +15,9 @@ Zwei deklarative Achsen, kein Provider-Hardcode:
    und wird bei Typ-Konflikt mit klarer 400 abgelehnt.
 
 2. **Transport** ist eine Instanz-Eigenschaft: Instanzen MIT ``base_url``
-   werden nativ durchgereicht (Body 1:1, beide Dialekte); Instanzen OHNE
-   (built-ins) gehen durch den Chat-Wrap, der NUR decision bedienen kann —
+   werden nativ durchgereicht (Body 1:1, beide Dialekte), ebenso Anbieter,
+   die ``config/systemone.json`` als ``native`` führt (samt Aliassen); alle
+   übrigen built-ins gehen durch den Chat-Wrap, der NUR decision bedienen kann —
    Extraction-Modelle generieren keine Output-Tokens, Chat-Wrap ist dafür
    physikalisch unmöglich → 400 statt kryptischem 502.
 
@@ -148,6 +149,46 @@ async def _instance_model_ids(base: str, headers: dict[str, str]) -> "frozenset[
     return val
 
 
+def _systemone_base(spec) -> str:
+    """Adresse des nativen Endpunkts — leer heißt Chat-Wrap.
+
+    Erst die Instanz (``base_url``), sonst der Anbieter: führt ihn
+    ``config/systemone.json`` als ``native``, gilt die Adresse seiner Klasse.
+    So erben alle Aliasse des Anbieters den Weg ohne Overlay-Eintrag.
+    """
+    if spec.base_url:
+        return spec.base_url.rstrip("/")
+    from uniinfer.config.providers import has_native_systemone
+    if not has_native_systemone(spec.provider):
+        return ""
+    from uniinfer.factory import ProviderFactory
+    cls = ProviderFactory.get_provider_class(spec.provider)
+    return (getattr(cls, "_DEFAULT_BASE_URL", None) or "").rstrip("/")
+
+
+def _same_model(served: str, requested: str) -> bool:
+    """Gleiches Modell trotz anderer Schreibweise (``LiquidAI/d1-3B`` = ``d1-3b``)?
+
+    Gateways führen Modelle unter einem Kurznamen und melden den vollen Namen
+    zurück: Organisation und Großschreibung zählen nicht, der Name schon.
+    """
+    return served.rsplit("/", 1)[-1].casefold() == requested.rsplit("/", 1)[-1].casefold()
+
+
+def _unify_confidence(payload) -> None:
+    """``confidence`` einer Auswahl = Wahrscheinlichkeit der gewählten Klasse.
+
+    Anbieter rechnen das Feld verschieden (hab: genau dieser Wert; TU Aqueduct:
+    ein eigenes Maß, 0,982 bei p = 0,989) — Schwellen der Aufrufer gälten sonst
+    nur für einen Anbieter.
+    """
+    answers = payload.get("answers") if isinstance(payload, dict) else None
+    for a in answers.values() if isinstance(answers, dict) else ():
+        probs = a.get("probabilities") if isinstance(a, dict) else None
+        if isinstance(probs, dict) and "confidence" in a and a.get("choice") in probs:
+            a["confidence"] = probs[a["choice"]]
+
+
 def create_systemone_router(
     parse_provider_model=None,
 ) -> APIRouter:
@@ -201,7 +242,7 @@ def create_systemone_router(
             except Exception:
                 upstream_key = None
 
-        base = (spec.base_url or "").rstrip("/")
+        base = _systemone_base(spec)
         if not base:
             if dialect != "decision":
                 return JSONResponse(
@@ -262,11 +303,12 @@ def create_systemone_router(
         # Modell als angefragt (Ignorieren des model-Felds, falscher Tunnel),
         # war der Request falsch geroutet — nicht still durchreichen.
         if (isinstance(payload, dict) and payload.get("model")
-                and payload["model"] != bare_model):
+                and not _same_model(str(payload["model"]), bare_model)):
             return JSONResponse(
                 {"error": f"upstream served model '{payload['model']}' but "
                           f"'{bare_model}' was requested"},
                 status_code=502)
+        _unify_confidence(payload)
         return JSONResponse(payload, status_code=resp.status_code)
 
     async def _chat_wrap(alias, bare_model, body, api_key):

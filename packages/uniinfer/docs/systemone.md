@@ -23,7 +23,8 @@ reicht, Typisierung per `type_overrides.json` nachziehen.
 | Instanz | Weg | Dialekte |
 |---|---|---|
 | mit `base_url` | **nativer 1:1-Forward** an `{base_url}{systemone_path}` | beide |
-| ohne `base_url` (built-in) | **chat-wrap**: Payload als letzte user-message durch den Chat-Pfad | nur decision |
+| ohne `base_url`, Anbieter in `config/systemone.json` als `native` geführt (samt Aliassen) | **nativer 1:1-Forward** an die Adresse der Klasse | beide |
+| ohne `base_url` (übrige built-ins) | **chat-wrap**: Payload als letzte user-message durch den Chat-Pfad | nur decision |
 
 Extraction auf chat-wrap → 400 (Extraction-Modelle erzeugen keine Output-
 Tokens, chat-wrap ist physikalisch unmöglich) — nicht 502.
