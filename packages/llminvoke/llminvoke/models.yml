@@ -200,7 +200,7 @@ default:
     hint: "\n\nHinweis: Genau diesen Aufruf gab es schon, das Ergebnis ist unverändert. Nutze es, frage etwas anderes oder antworte."
   overtake:                    # Bleibt das erste Zeichen aus, geht dieselbe Anfrage parallel noch einmal los; die schnellere zählt
     providers: [tu]            # 2026-12-17 gemessen: jede 5. Anfrage hing 2–18 s, die zweite antwortete in 7 von 9 Fällen nach 0,3–0,9 s. Nicht für eigene GPUs: dort wäre es nur doppelte Last
-    after: 2.0                 # s ohne erstes Zeichen (üblich sind 0,3 s)
+    after: 3.0                 # s ohne erstes Zeichen (üblich sind 0,3 s, bei langen Prompts um 2 s)
     max_open: 3                # so viele höchstens zugleich
   decision:                    # Decision-Takt der System-One-Decisions (llminvoke.decide) — gilt für ALLE Caller der Box
     min_interval: 0.25         # s — Mindestabstand zweier Decisions, pro Prozess und box-global
