@@ -141,6 +141,16 @@ class RepetitionPolicy:
     json_hint: str = ""              # Zusatz an Anfragen mit JSON-Vertrag (vermeidet Leerraum-Schleifen)
 
 
+@dataclass(frozen=True)
+class TurnPolicy:
+    """Schrittbudget der Agenten (``default.turns`` in models.yml), siehe ``llminvoke.turns``."""
+    start: int = 12       # freie Schritte; danach sagt das Modell, wie viele es noch braucht
+    ceiling: int = 100    # Ende für jeden Lauf
+    repeats: int = 3      # so oft derselbe Aufruf mit demselben Ergebnis = Endloslauf
+    ask: str = ""         # Rückfrage nach den freien Schritten ({used}, {left})
+    hint: str = ""        # Zusatz zum Ergebnis eines wiederholten Aufrufs
+
+
 REPETITION_LOOP = "repetition_loop"  # Fehlercode des Gateways und Fehlerart hier
 
 
@@ -372,6 +382,16 @@ def resolve_repetition_policy() -> RepetitionPolicy:
     catalog = _load_registry().get("default") or {}
     overlay = _load_overlay().get("default") or {}
     return RepetitionPolicy(**(_deep_merge(catalog, overlay).get("repetition") or {}))
+
+
+def resolve_turn_policy() -> TurnPolicy:
+    """Schrittbudget der Agenten: ``default.turns`` aus der Registry, das Box-Overlay hat Vorrang."""
+    catalog = _load_registry().get("default") or {}
+    overlay = _load_overlay().get("default") or {}
+    policy = TurnPolicy(**(_deep_merge(catalog, overlay).get("turns") or {}))
+    if not 1 <= policy.start <= policy.ceiling or policy.repeats < 2:
+        raise ValueError("models.yml: default.turns — 1 ≤ start ≤ ceiling, repeats ≥ 2")
+    return policy
 
 
 def _filter_dsgvo(refs: list[ModelRef], dsgvo_required: bool) -> list[ModelRef]:

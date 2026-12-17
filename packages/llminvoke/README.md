@@ -172,6 +172,13 @@ fails fast as `rate_limited` instead of blocking, taking no slot. A
 Process and box slot are reserved in one atomic step — no thread can overtake
 another between the two levels.
 
+## Schrittbudget für Agenten
+
+Schleifen aus Modell und Werkzeugen führen ein `TurnBudget` (`llminvoke.turns`; Regeln und Texte: `default.turns`
+in `models.yml`). Nach den freien Schritten sagt das Modell, wie viele es noch braucht (Werkzeug `more_turns`), bis zur
+Obergrenze. Wiederholt es denselben Aufruf mit demselben Ergebnis, bekommt es einen Hinweis, danach endet der Lauf mit
+`TurnLoop`; ohne Antwort an der Obergrenze mit `TurnLimit`.
+
 ## Alarms
 
 Empty responses and hard failures emit structured alarms (`emit_alarm`) — the worker surfaces recent alarms via an endpoint for healthcheck/UI.

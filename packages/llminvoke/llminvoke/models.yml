@@ -186,6 +186,12 @@ default:
     retry_temperature: 0.7     # Mindesttemperatur der Wiederholung — bei niedriger Temperatur kehrt dieselbe Schleife meist wieder
     # Vermeidung: mit JSON-Vertrag ist beliebig viel Leerraum erlaubt, dort beginnt die Schleife — der Satz geht an jede solche Anfrage
     json_hint: "Schreibe das JSON kompakt in einer einzigen Zeile, ohne Einrückung und ohne Zeilenumbrüche."
+  turns:                       # Schrittbudget für Agenten (Modell und Werkzeuge im Wechsel), gilt für jede Schleife: llminvoke.turns
+    start: 12                  # freie Schritte; danach sagt das Modell, wie viele es noch braucht
+    ceiling: 100               # Ende für jeden Lauf, auch mit Nachschlag
+    repeats: 3                 # so oft derselbe Aufruf mit demselben Ergebnis = Endloslauf, Abbruch
+    ask: "Du hast {used} Schritte gebraucht. Reicht, was du gefunden hast, dann antworte jetzt endgültig. Fehlt noch etwas, rufe more_turns auf und nenne, wie viele Schritte du noch brauchst und wofür (höchstens {left})."
+    hint: "\n\nHinweis: Genau diesen Aufruf gab es schon, das Ergebnis ist unverändert. Nutze es, frage etwas anderes oder antworte."
   decision:                    # Decision-Takt der System-One-Decisions (llminvoke.decide) — gilt für ALLE Caller der Box
     min_interval: 0.25         # s — Mindestabstand zweier Decisions, pro Prozess und box-global
     jitter: 0.05               # s — zufälliger Zusatzabstand (entzerrt parallele Takte)

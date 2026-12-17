@@ -57,6 +57,7 @@ from llminvoke.config import (
     thinking_kwargs,
     thinking_knobs_for,
 )
+from llminvoke.turns import TurnBudget, TurnLimit, TurnLoop
 
 # Single Source: pyproject ist die einzige Versionsquelle — hier nur lesen
 try:
@@ -76,6 +77,10 @@ __all__ = [
     # fo-t7: empty-chain failure signal
     "LLMChainExhausted",
     "RepetitionLoop",
+    # Schrittbudget der Agenten
+    "TurnBudget",
+    "TurnLimit",
+    "TurnLoop",
     # config (ADR 0004)
     "resolve_model",
     "ResolvedConfig",
