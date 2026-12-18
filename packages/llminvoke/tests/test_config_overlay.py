@@ -72,24 +72,40 @@ _PROBE = "tu@blanket-probe"        # Fixture-Modell: steht in keinem Katalog
 _PROBE_PKG = "tu@package-probe"
 
 
+def _pin_von(eintrag):
+    """Erstes Modell eines Pins: eigenes model oder das erste der Rolle (ADR 0024)."""
+    if (eintrag or {}).get("model"):
+        return eintrag["model"]
+    if (eintrag or {}).get("rolle"):
+        return (config._load_registry().get("rollen") or {})[eintrag["rolle"]][0]
+    return None
+
+
+def _katalog_ersatz(reg, p, t):
+    eff = config._chain(reg, p, t)
+    if "backups" in eff:
+        return [str(b) for b in eff["backups"]]
+    return list((reg.get("rollen") or {}).get(eff.get("rolle"), []))[1:]
+
+
 def _pins():
-    """(package, task, catalog-pin) für jeden Pin auf Paket- oder Aufgabenebene."""
+    """(package, task, erstes Modell) für jeden Pin (model oder rolle) auf Paket- oder Aufgabenebene."""
     reg = config._load_registry()
     out = []
     for p, pd in (reg.get("packages") or {}).items():
-        if pd.get("model"):
-            out.append((p, None, pd["model"]))
+        if _pin_von(pd):
+            out.append((p, None, _pin_von(pd)))
         for t, td in (pd.get("tasks") or {}).items():
-            if (td or {}).get("model"):
-                out.append((p, t, td["model"]))
+            if _pin_von(td):
+                out.append((p, t, _pin_von(td)))
     assert out, "Katalog ohne Paket-/Aufgaben-Pins — Test wäre leer"
     return out
 
 
 def _unpinned():
     reg = config._load_registry()
-    out = [(p, t) for p, pd in (reg.get("packages") or {}).items() if not pd.get("model")
-           for t, td in (pd.get("tasks") or {}).items() if not (td or {}).get("model")]
+    out = [(p, t) for p, pd in (reg.get("packages") or {}).items() if not _pin_von(pd)
+           for t, td in (pd.get("tasks") or {}).items() if not _pin_von(td)]
     assert out, "Katalog ohne ungepinnte Aufgaben — Test wäre leer"
     return out
 
@@ -105,7 +121,7 @@ def test_overlay_blanket_yields_to_every_catalog_pin(monkeypatch, tmp_path):
         r = config.resolve_model(package=p, task=t)
         assert str(r.primary) == pin, (p, t)
         assert r.base_url == "https://gw.example/v1", (p, t)
-        kette = [str(b) for b in config._chain(reg, p, t).get("backups") or []]
+        kette = _katalog_ersatz(reg, p, t)
         assert all(str(b) != _PROBE and str(b) in kette for b in r.backups), (p, t)
 
 

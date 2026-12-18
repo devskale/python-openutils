@@ -508,8 +508,10 @@ def _kette(cfg: ResolvedConfig) -> list[ModelRef]:
     return frei or list(cfg.chain)
 
 
-def _merke_ausfall(ref: ModelRef, art: str) -> str:
-    """Ausfall vermerken; Rückgabe: Zusatz für den Alarm, wenn die Box das Modell jetzt überspringt."""
+def _merke_ausfall(ref: ModelRef, art: str, *, sofort: bool = False) -> str:
+    """Ausfall vermerken; Rückgabe: Zusatz für den Alarm, wenn die Box das Modell jetzt überspringt.
+
+    sofort: die aktive Probe hat es festgestellt — die Box überspringt es gleich, ohne weitere Ausfälle abzuwarten."""
     if art not in _AUSFALL_ARTEN:
         return ""
     policy = resolve_outage_policy()
@@ -525,6 +527,8 @@ def _merke_ausfall(ref: ModelRef, art: str) -> str:
         if jetzt - max(until, float(alt.get("last", 0.0))) > policy.pauses[-1]:
             alt = {}
         strikes = int(alt.get("strikes", 0)) + 1
+        if sofort:
+            strikes = max(strikes, policy.after)
         stufe = strikes - policy.after
         pause = policy.pauses[min(stufe, len(policy.pauses) - 1)] if stufe >= 0 else 0.0
         box[name] = {"strikes": strikes, "since": alt.get("since", jetzt), "last": jetzt,

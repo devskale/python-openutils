@@ -152,29 +152,38 @@ models:
     context_window: 32768
     max_output_tokens: 8192
     description: "Mistral Medium 2505 via Mistral AI"
+    retired: '2026-12-04'
+
+# ── Rollen (ADR 0024): ein Ort für den Modellwechsel ───────────────────
+# Aufgaben nennen eine Rolle (`rolle:`), nicht ein Modell. Jede Rolle ist eine Kette:
+# erstes Modell, dann Ersatz in Reihenfolge — mindestens ein Ersatz (Owner 2026-12-18:
+# „ein Ersatz-Backup brauchen wir immer für alle Modelle“, Test test_decide_kette).
+# Umschalten für die ganze Flotte: configs/box-models/rollen.yml im Metarepo (überschreibt
+# je Rolle die ganze Liste, wirkt ohne Deploy); für eine Box: `rollen:` in ihrem Overlay.
+rollen:
+  # Brot-und-Butter-Text. 2026-10-22 (User): hab@DGX Production-Default — Dreier-Messreihe:
+  # DGX ttfb 0,5-0,7 s / ~340 chars/s vs. Aqueduct ttfb 20-31 s. 2026-12-18 (Owner): „hab@qwen36
+  # ist zu bevorzugen, weil wir hier schneller arbeiten können“; tu@qwen-3.8-27b ist besser,
+  # aber restriktiver bei den Tokens — darum Ersatz.
+  text: [hab@qwen3.6-35b, tu@qwen-3.8-27b]
+  # Seitenbilder lesen (pdf2md VLM: polish, nail-auto-rescue, signatures). User 2026-10-30: Qwen3.6-35B.
+  bild: [hab@qwen3.6-35b, tu@qwen-3.8-27b]
+  # Kleine Text-Aufgaben, TU zuerst — entlastet hab (md2blank fnamer/sammeln; 2026-11-26, 2026-12-03).
+  klein: [tu@qwen-3.8-27b, hab@qwen3.6-35b]
+  # Großmodell für offene Dokumente (AAB-Analyse, Kriterien). 2026-10-30 (User): GLM 5.3 744B;
+  # 2026-12-03 (Owner): „AAB-Aufgaben laufen auf tu@glm-5.3 … und Backup DeepSeek z. B.“ — DeepSeek
+  # (Ganzes Dokument 24/24 der Referenz), Qwen 3.8 als schnelles drittes Glied. Denken je Glied
+  # über thinking_knobs.
+  gross: [tu@glm-5.3-744b-experimental, tu@deepseek-v4-vision-exp-284b, tu@qwen-3.8-27b]
+  # System-One-Entscheidungen (llminvoke.decide) — nur Modelle mit surface: systemone.
+  # 2026-12-18 (Owner): „hab d1 als primary decision, tu@d1-3b als backup“.
+  entscheidung: [hab@LiquidAI/d1-2B, tu@d1-3b]
 
 # ── Global default profile ─────────────────────────────────────────────
-# The fallback when nothing else is specified. Per-client overrides live in
-# clients.yml / team settings. See ADR 0004 for the full precedence chain.
-    retired: '2026-12-04'
+# The fallback when nothing else is specified. See ADR 0004 for the full
+# precedence chain, ADR 0024 for roles.
 default:
-  # 2026-10-22 (User): hab@DGX Production-Default — Dreier-Messreihe: DGX ttfb
-  # 0,5-0,7 s / ~340 chars/s vs. Aqueduct ttfb 20-31 s / Trickle-Bis 19 min.
-  # BEKANNTES RISIKO (22.10.): eine Synthese (10,7k-Token-Prompt) bekam 5x LEER
-  # von der DGX — Aqueduct-Backup faengt (erster Backup-Eintrag, invers).
-  model: hab@qwen3.6-35b
-  # Backup-Kette (ADR 0004 §4): transient erschöpft / permanent → nächstes Glied.
-  # Der Schnell-Schalter ist die Box-models.yml (metarepo-Root, KONTEXT_MODELS_YML,
-  # `model:`-Zeile, mtime-Reload, kein Restart; Issue clients-yml-abschaltung);
-  # Backups fließen aus jeder Schicht, env pinnt nur den Primary.
-  backups:
-    # 2026-11-16 (Owner): tu@qwen-3.6-35b-vllm ENTFERNT — Deployment dauerhaft
-    # weg ("no healthy deployments"), jeden Fehlversuch totschlagen kostet
-    # nur Zeit. Kette jetzt hab → 3.8-27b.
-    - tu@qwen-3.8-27b
-    # 2026-10-30 (User): gemini-flash-lite ENTFERNT — nicht DSGVO-konform.
-    # 2026-11-26 (User): Gemini GANZ raus — Katalog und Team-Einstellungen
-    # führen nur mehr tu@/hab@-Modelle (und DSGVO-freie Dritte).
+  rolle: text
   temperature: 0.7
   max_tokens: 10000
   retry:
@@ -186,6 +195,13 @@ default:
   outage:                      # Ausgefallenes Modell (Server-Fehler, Timeout, Netz) vorübergehend überspringen, wenn die Kette Ersatz hat
     after: 2                   # Ausfälle in Folge, ab denen die ganze Box es überspringt (der Prozess selbst ab dem ersten)
     pauses: [300, 900, 1800]   # s — je weiterer Ausfall nach Pausenende die nächste Stufe, letzter Wert = Deckel; Erfolg hebt auf
+  probe:                       # Aktive Offline-Probe (llminvoke.probe, ADR 0024): Timer je Box prüft jedes Modell der Rollen und Pins
+    timeout: 20                # s je Modell — schweigt es länger, gilt es als ausgefallen und die Box überspringt es sofort
+    chat: "Antworte nur mit OK."
+    entscheidung:              # kleinste Entscheidung für Modelle mit surface: systemone
+      state: "Wien liegt in Österreich."
+      questions:
+        probe: {type: choice, instructions: "Stimmt die Aussage?", criteria: {"yes": "stimmt", "no": "stimmt nicht"}}
   repetition:                  # Endlosschleife (Modell wiederholt ein Muster ohne Ende): das Gateway erkennt und meldet sie (code: repetition_loop)
     retry_temperature: 0.7     # Mindesttemperatur der Wiederholung — bei niedriger Temperatur kehrt dieselbe Schleife meist wieder
     # Vermeidung: mit JSON-Vertrag ist beliebig viel Leerraum erlaubt, dort beginnt die Schleife — der Satz geht an jede solche Anfrage
@@ -221,20 +237,15 @@ packages:
       # API (vLLM-Endpunkt hab=DGX) — kein lokales Binary. Visuelles Lesen
       # der Seitenbilder: Qwen3.6-35B (User 2026-10-30).
       vlm:
-        model: hab@qwen3.6-35b
+        rolle: bild
         max_tokens: 8192  # ganzseitige VLM-Neuschreibungen (polish) — 4k clippt dichte Scan-Seiten
-      # System-One-Decision (llminvoke.decide) · Garbling-Adjudikation (preflight Tier 3).
-      # Einzige Stelle für ALLE Entscheidungsaufgaben (Anker auf Modell UND Ersatz):
-      # 2026-12-18 (Owner: „hab d1 als primary decision, tu@d1-3b als backup“; „ein Ersatz-Backup brauchen wir immer“)
-      decision: &entscheidung
-        model: hab@LiquidAI/d1-2B
-        backups: [tu@d1-3b]
+      decision: {rolle: entscheidung}  # System-One-Decision (llminvoke.decide) · Garbling-Adjudikation (preflight Tier 3)
   robotni_arq:
     tasks:
       # System-One-Decision (llminvoke.decide) — Fehlerklasse unvertrauter Job-
       # Meldungen, letzte Stufe nach Protokoll-Event/Matcher/Exit-Code-Regel
       # (robotni_arq/failure_policy.yaml, Issue stdout-fehlerzeilen-in-klassifikation)
-      error_classification: *entscheidung
+      error_classification: {rolle: entscheidung}
   fakerdocs:
     # Testdokumente aus Kriterien (fakerdocs.kriterien, 2026-12-11, Owner: „use tu@deepseek“,
     # „temp 0.7, maxtokens 32k“). Erfundene Inhalte — kein DSGVO-Zwang nötig, tu/hab sind es ohnehin.
@@ -250,19 +261,15 @@ packages:
     max_tokens: 16384
     temperature: 0.7
     tasks:
-      fnamer:
-        model: tu@qwen-3.8-27b  # 2026-11-26 (User): nur hab@/tu@ — war openrouter@google/gemma-3-27b-it:free
-        backups: [hab@qwen3.6-35b]  # 2026-12-03 (Owner: jede Kette ein Zweitmodell) — erbte sonst tu@qwen = sich selbst
-      blank:
-        model: hab@qwen3.6-35b
+      fnamer: {rolle: klein}  # 2026-11-26 (User): nur hab@/tu@ — war openrouter@google/gemma-3-27b-it:free
+      blank: {rolle: text}
       # Angaben finden und einordnen (md2blank/kategorien.py, 2026-12-14): das Sprachmodell sammelt nur
       # Kandidaten (gemessen: hab@qwen3.6-35b, tu@qwen-3.8-27b und tu@deepseek gleich gut, 0,6 s je Aufruf),
       # das Entscheidungsmodell ordnet jede Fundstelle ein.
       sammeln:
-        model: tu@qwen-3.8-27b
-        backups: [hab@qwen3.6-35b]
+        rolle: klein
         temperature: 0
-      einordnen: *entscheidung
+      einordnen: {rolle: entscheidung}
 
   strukt2meta:
     # Modus-Defaults (User 2026-11-02): A-Verzeichnis (AAB-Analyse, offene
@@ -300,12 +307,7 @@ packages:
         # Seit llminvoke 0.3.37 nennt die Aufgabe nur die ABSICHT (`thinking: off`) —
         # den Schalter kennt das Modell (Katalog `thinking_knobs`): GLM → Stufe low
         # (es hat keinen Ausschalter), das Qwen-Backup → enable_thinking false.
-        model: tu@glm-5.3-744b-experimental
-        # 2026-12-03 (Owner: „AAB-Aufgaben laufen auf tu@glm-5.3 … und Backup DeepSeek z. B.“):
-        # AAB-Modelle sind GLM / DeepSeek / Qwen 3.8. DeepSeek als erstes Backup (Ganzes
-        # Dokument 24/24 der Referenz, 219 s), Qwen 3.8 als schnelles drittes Glied. Denken je
-        # Glied über thinking_knobs (GLM low, DeepSeek thinking false, Qwen enable_thinking false).
-        backups: [tu@deepseek-v4-vision-exp-284b, tu@qwen-3.8-27b]
+        rolle: gross  # Kette und Begründung: rollen.gross oben
         max_tokens: 32768
         thinking: off
   agentos:
@@ -334,12 +336,12 @@ packages:
       stepAbgabeFormalie: {temperature: 0}  # Abgabe-Formalie (entscheide-formalie, Owner 2026-12-07: LLM statt Regex)
       # System-One-Decision (llminvoke.decide): Rolle jedes Datums im Prüftext (Datums-Glossar) —
       # die Software vergleicht nur mit den Fakten des Laufs (agentos auditflow/datumsrollen.py).
-      datumsrolle: *entscheidung
+      datumsrolle: {rolle: entscheidung}
       # System-One-Decision: Wer wird im Prüftext als Unterzeichner genannt — bekannter Signaturfund,
       # Rolle, Zertifikatsbezeichnung oder ein anderer (agentos auditflow/unterzeichner.py).
-      unterzeichner: *entscheidung
+      unterzeichner: {rolle: entscheidung}
       # System-One-Decision: Was sagt ein freier Eintrag im Preisblatt, „in Pos. 2 enthalten“ oder „auf Anfrage“ (agentos preisblatt2/eintraege.yml).
-      preiseintrag: *entscheidung
+      preiseintrag: {rolle: entscheidung}
       stepRetrieve: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
@@ -348,7 +350,7 @@ packages:
       # 2026-12-02: `enable_thinking: false` allein ignoriert TU-GLM (wie bei kriterien) → `reasoning_effort: low`.
       # 2026-12-03: auch das war falsch — die Kombination ließ GLM in 4 von 5 Aufrufen lang
       # denken (Messung am Gateway). Jetzt Absicht statt Schalter, siehe strukt2meta.kriterien.
-      stepAabExtract: {temperature: 0.2, model: tu@glm-5.3-744b-experimental, backups: [tu@deepseek-v4-vision-exp-284b, tu@qwen-3.8-27b], thinking: off}  # AAB-Kette wie strukt2meta.kriterien (Owner 2026-12-03)
+      stepAabExtract: {temperature: 0.2, rolle: gross, thinking: off}  # AAB-Kette wie strukt2meta.kriterien (Owner 2026-12-03)
       stepLoopFactsheet: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # Orchestrator per-doc assessment — nothink. The per-doc call is a
       # structured classification (does THIS doc cover the criterion?) not deep

@@ -52,6 +52,7 @@ __all__ = [
     "DecisionPolicy",
     "ResolvedConfig",
     "resolve_model",
+    "rollen",
     "resolve_decision_policy",
     "resolve_outage_policy",
     "get_model_info",
@@ -69,6 +70,8 @@ _REGISTRY_PATH = _PACKAGE_DIR / "models.yml"
 _registry_cache: dict[str, Any] | None = None
 _overlay_cache: dict[str, Any] | None = None
 _overlay_mtime: float | None = None
+_flotte_cache: tuple[Path, float, dict[str, Any]] | None = None
+_ROLLEN_DATEI = "rollen.yml"  # Flottendatei der Rollen, neben dem echten Pfad des Box-Overlays (ADR 0024)
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -132,6 +135,14 @@ class OutagePolicy:
     """Wann und wie lange ein ausgefallenes Modell übersprungen wird (``default.outage`` in models.yml)."""
     after: int = 2                                           # Ausfälle in Folge, ab denen die ganze Box es überspringt
     pauses: tuple[float, ...] = (300.0, 900.0, 1800.0)       # s — je weiterer Ausfall nach Pausenende; letzter Wert = Deckel
+
+
+@dataclass(frozen=True)
+class ProbePolicy:
+    """Aktive Offline-Probe (``default.probe`` in models.yml, ADR 0024): je Box jedes Modell der Rollen und Pins."""
+    timeout: float                   # s je Modell — wer länger schweigt, gilt als ausgefallen
+    chat: str                        # Nachricht an Chat-Modelle
+    entscheidung: dict               # {state, questions} an Entscheidungsmodelle (surface: systemone)
 
 
 @dataclass(frozen=True)
@@ -199,6 +210,8 @@ class ResolvedConfig:
     # (:func:`thinking_kwargs`). None: kein Denken-Schalter oder schon Legacy-mapped
     # in ``request_kwargs``.
     thinking: str | None = None
+    # Rolle, aus der die Kette stammt (ADR 0024); None = eigenes model/backups
+    rolle: str | None = None
 
     @property
     def chain(self) -> list[ModelRef]:
@@ -281,11 +294,97 @@ def _load_overlay() -> dict[str, Any]:
 
 
 def reload_config() -> None:
-    """Force a reload of both registry + overlay caches."""
-    global _registry_cache, _overlay_cache, _overlay_mtime
+    """Force a reload of registry, overlay and fleet-role caches."""
+    global _registry_cache, _overlay_cache, _overlay_mtime, _flotte_cache
     _registry_cache = None
     _overlay_cache = None
     _overlay_mtime = None
+    _flotte_cache = None
+
+
+# ── Rollen (ADR 0024): ein Ort für den Modellwechsel ───────────────────
+
+def _rollen_pfad() -> Path | None:
+    """Die Flottendatei: ``KONTEXT_ROLLEN_YML`` oder ``rollen.yml`` neben dem echten Pfad des Box-Overlays
+    (das Overlay ist ein Link auf ``configs/box-models/<box>.yml``, die Flottendatei liegt daneben)."""
+    explicit = os.environ.get("KONTEXT_ROLLEN_YML", "").strip()
+    if explicit:
+        p = Path(explicit)
+        return p if p.is_file() else None
+    box = _box_path()
+    if box is None:
+        return None
+    p = box.resolve().parent / _ROLLEN_DATEI
+    return p if p.is_file() else None
+
+
+def _load_flotte() -> dict[str, Any]:
+    """Flottendatei laden, bei mtime-Änderung neu — wirkt ohne Deploy und ohne Restart."""
+    global _flotte_cache
+    path = _rollen_pfad()
+    if path is None or yaml is None:
+        return {}
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return {}
+    if _flotte_cache is not None and _flotte_cache[0] == path and _flotte_cache[1] == mtime:
+        return _flotte_cache[2]
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        _logger.warning("Failed to load fleet roles (%s): %s", path, exc)
+        data = {}
+    _flotte_cache = (path, mtime, data if isinstance(data, dict) else {})
+    return _flotte_cache[2]
+
+
+def rollen() -> dict[str, list[str]]:
+    """Rollentabelle ``{rolle: [erstes, ersatz, …]}``: Katalog ← Flottendatei ← Box-Overlay,
+    je Rolle ersetzt die spätere Schicht die ganze Liste."""
+    out: dict[str, list[str]] = {}
+    for quelle in (_load_registry(), _load_flotte(), _load_overlay()):
+        for name, kette in ((quelle or {}).get("rollen") or {}).items():
+            out[str(name)] = [str(m) for m in (kette or [])]
+    return out
+
+
+def _ebene(out: dict[str, Any], schicht: dict[str, Any]) -> None:
+    """Eine Schicht auflegen. Eine ``rolle`` verdrängt ``model``/``backups`` der Schichten darunter;
+    ein späteres ``model`` gewinnt über die Rolle, die dann nur noch den Ersatz liefert (``_rolle_aufloesen``)."""
+    if "rolle" in schicht:
+        out.pop("model", None)
+        out.pop("backups", None)
+    out.update(schicht)
+
+
+def _rolle_aufloesen(eff: dict[str, Any]) -> str | None:
+    """``rolle`` → ``model`` + ``backups`` aus der Rollentabelle; unbekannte Rolle = Config-Fehler, laut.
+
+    Steht nach der Rolle noch ein ``model`` (eine spätere Schicht nennt ein eigenes), gewinnt es; ohne
+    eigenes ``backups`` liefert die Rolle den Ersatz — so behält auch ein abweichendes Modell eine Kette.
+    Rückgabe: die Rolle, wenn die Kette ganz aus ihr stammt."""
+    rolle = eff.get("rolle")
+    if not rolle:
+        return None
+    tabelle = rollen()
+    kette = tabelle.get(str(rolle))
+    if not kette:
+        raise ValueError(
+            f"resolve_model: Rolle {rolle!r} hat keine Kette (bekannt: {', '.join(sorted(tabelle)) or '–'}) — "
+            "rollen: im Katalog, in configs/box-models/rollen.yml oder im Box-Overlay ergänzen"
+        )
+    if eff.get("model"):
+        if "backups" not in eff:
+            eff["backups"] = [m for m in kette if m != eff["model"]]
+        return None
+    eigene_backups = "backups" in eff  # eine spätere Schicht nennt nur den Ersatz
+    eff["model"] = kette[0]
+    if not eigene_backups:
+        eff["backups"] = kette[1:]
+        return str(rolle)
+    return None
 
 
 # ── catalog queries ────────────────────────────────────────────────────
@@ -383,6 +482,21 @@ def resolve_outage_policy() -> OutagePolicy:
     catalog = _load_registry().get("default") or {}
     overlay = _load_overlay().get("default") or {}
     return _parse_outage(_deep_merge(catalog, overlay).get("outage"))
+
+
+def resolve_probe_policy() -> ProbePolicy:
+    """Aktive Offline-Probe: ``default.probe`` aus der Registry, das Box-Overlay hat Vorrang; unvollständig = laut."""
+    catalog = _load_registry().get("default") or {}
+    overlay = _load_overlay().get("default") or {}
+    raw = _deep_merge(catalog, overlay).get("probe") or {}
+    try:
+        policy = ProbePolicy(timeout=float(raw["timeout"]), chat=str(raw["chat"]),
+                             entscheidung=dict(raw["entscheidung"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"models.yml: default.probe unvollständig ({exc}) — timeout, chat, entscheidung") from exc
+    if policy.timeout <= 0 or not {"state", "questions"} <= set(policy.entscheidung):
+        raise ValueError("models.yml: default.probe — timeout > 0, entscheidung mit state und questions")
+    return policy
 
 
 def resolve_repetition_policy() -> RepetitionPolicy:
@@ -561,7 +675,8 @@ def catalog_thinking_violations(registry: dict[str, Any] | None = None) -> list[
     funde: list[str] = []
     for package, pkg in (registry.get("packages") or {}).items():
         for task, profil in ((pkg or {}).get("tasks") or {}).items():
-            modell = str(profil.get("model") or "")
+            rolle = (registry.get("rollen") or {}).get(str(profil.get("rolle") or ""), [])
+            modell = str(profil.get("model") or (rolle[0] if rolle else ""))
             knobs = (models.get(modell) or {}).get("thinking_knobs")
             if not modell or not knobs or knobs.get("switch") == "enable_thinking":
                 continue  # Legacy-Pfad (kein Wissen) oder der Schalter passt
@@ -581,9 +696,9 @@ def _chain(cfg: dict[str, Any], package: str | None, task: str | None) -> dict[s
     out: dict[str, Any] = dict(cfg.get("default", {}))
     if package:
         pkg = cfg.get("packages", {}).get(package, {})
-        out.update({k: v for k, v in pkg.items() if k != "tasks"})
+        _ebene(out, {k: v for k, v in pkg.items() if k != "tasks"})
         if task:
-            out.update(pkg.get("tasks", {}).get(task, {}))
+            _ebene(out, pkg.get("tasks", {}).get(task, {}) or {})
     return out
 
 
@@ -610,20 +725,19 @@ def _blanket_yields_to_catalog_pin(
       vLLM auf der dgx) behalten ihr Blankett: ein ``tu@…``-Pin ist dort nicht
       routbar.
     """
-    if not package or not overlay.get("model") or overlay.get("bare_model"):
+    if not package or not (overlay.get("model") or overlay.get("rolle")) or overlay.get("bare_model"):
         return overlay
     cat_pkg = (catalog_src.get("packages") or {}).get(package) or {}
     ov_pkg = (overlay_src.get("packages") or {}).get(package) or {}
-    cat_pin = cat_pkg.get("model") or (
-        ((cat_pkg.get("tasks") or {}).get(task) or {}).get("model") if task else None
-    )
-    ov_pin = ov_pkg.get("model") or (
-        ((ov_pkg.get("tasks") or {}).get(task) or {}).get("model") if task else None
-    )
-    if not cat_pin or ov_pin:
+    def pin(pkg: dict[str, Any]) -> bool:  # Modell oder Rolle auf Paket- bzw. Aufgabenebene (ADR 0024)
+        t = ((pkg.get("tasks") or {}).get(task) or {}) if task else {}
+        return any(k in pkg or k in t for k in ("model", "rolle"))
+
+    if not pin(cat_pkg) or pin(ov_pkg):
         return overlay
     out = dict(overlay)
     out.pop("model", None)
+    out.pop("rolle", None)
     out.pop("backups", None)  # Blankett-Ausweiche passt nicht zum Katalog-Pin
     return out
 
@@ -663,7 +777,11 @@ def resolve_model(
     # Registry (User 2026-11-02), ein 0.3.5-Blankett-Sonderrecht gibt es
     # nicht mehr.
     overlay = _blanket_yields_to_catalog_pin(catalog_src, overlay_src, overlay, package, task)
+    # eine Rolle im Overlay verdrängt model/backups des Katalogs (wie zwischen den Ebenen einer Datei)
+    if "rolle" in overlay:
+        catalog = {k: v for k, v in catalog.items() if k not in ("model", "backups")}
     eff = _deep_merge(catalog, overlay)
+    rolle = _rolle_aufloesen(eff)
 
     # Owner 2026-11-16 („alles via config"): KEIN hartkodierter Code-Default
     # mehr — fehlt der model-Key in JEDER Config-Schicht (Registry default/
@@ -756,6 +874,7 @@ def resolve_model(
         bare_model=bare_model,
         bearer=bearer,
         thinking=thinking if je_glied else None,
+        rolle=rolle,
     )
 
 
