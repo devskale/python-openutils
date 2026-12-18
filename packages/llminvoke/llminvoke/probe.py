@@ -151,6 +151,12 @@ def aus_seit(eintraege: list[dict], modell: str) -> float | None:
     return seit
 
 
+def _takt(eintraege: list[dict]) -> float:
+    """Typischer Abstand zweier Runden (Median) — so lange gilt ein Befund im Diagramm."""
+    abstaende = sorted(float(b["ts"]) - float(a["ts"]) for a, b in zip(eintraege, eintraege[1:]))
+    return abstaende[len(abstaende) // 2] if abstaende else 0.0
+
+
 def zeitdiagramm(eintraege: list[dict], *, stunden: float, spalten: int, jetzt: float | None = None,
                  farbe: bool = False) -> list[str]:
     """Je Modell eine Zeile: ein Zeichen je Zeitabschnitt (█ antwortet, ▁ aus, ▄ teils, · keine Probe)."""
@@ -172,16 +178,22 @@ def zeitdiagramm(eintraege: list[dict], *, stunden: float, spalten: int, jetzt: 
         if i + len(marke) <= spalten:
             achse[i:i + len(marke)] = marke
     zeilen = [f"  {'':<{namen}}  {''.join(achse)}"]
+    gilt = _takt(eintraege) * 1.5  # ein Befund gilt bis zur nächsten Runde (mit Spiel); danach: keine Probe
     for m in modelle:
-        felder = [[] for _ in range(spalten)]
-        for e in eintraege:
-            i = int((float(e["ts"]) - start) // breite)
-            if 0 <= i < spalten and m in e["befunde"]:
-                felder[i].append(e["befunde"][m] == "ok")
+        felder: list[list[bool]] = [[] for _ in range(spalten)]
+        runden = [(float(e["ts"]), e["befunde"][m] == "ok") for e in eintraege if m in e["befunde"]]
+        for i in range(spalten):
+            von, bis = start + i * breite, start + (i + 1) * breite
+            felder[i] = [ok for ts, ok in runden if von <= ts < bis]
+            if not felder[i]:  # keine Runde in diesem Abschnitt: der letzte Befund, solange er gilt
+                vorher = [(ts, ok) for ts, ok in runden if ts < von]
+                if vorher and von - vorher[-1][0] <= gilt:
+                    felder[i] = [vorher[-1][1]]
         zeile = "".join(malen("leer" if not f else "ok" if all(f) else "aus" if not any(f) else "gemischt")
                         for f in felder)
         seit = aus_seit(eintraege, m)
-        rest = f"  aus seit {time.strftime('%H:%M', time.localtime(seit))}" if seit else ""
+        offen = seit is not None and seit == float(eintraege[0]["ts"])  # schon aus, als der Verlauf begann
+        rest = f"  aus seit {'≤ ' if offen else ''}{time.strftime('%H:%M', time.localtime(seit))}" if seit else ""
         zeilen.append(f"  {m:<{namen}}  {zeile}{rest}")
     zeilen.append(f"  {'':<{namen}}  {ZEICHEN['ok']} antwortet  {ZEICHEN['aus']} aus  {ZEICHEN['gemischt']} teils  "
                   f"{ZEICHEN['leer']} keine Probe  (ein Zeichen = {breite / 60:.0f} min)")

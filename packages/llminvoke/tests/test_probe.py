@@ -198,3 +198,15 @@ def test_zeitdiagramm_zeigt_aus_seit_und_je_modell_eine_zeile():
     assert z["ok"] * 6 in zeile[an] and "aus seit" not in zeile[an]
     assert z["ok"] * 3 + z["aus"] * 3 in zeile[aus] and "aus seit" in zeile[aus]
     assert probe_mod.aus_seit(runden, aus) == runden[3]["ts"]
+
+
+def test_zeitdiagramm_fuellt_bis_zur_naechsten_runde_und_kennzeichnet_offenen_beginn():
+    """Spalten schmaler als der Probe-Takt zeigen den letzten Befund, nicht „keine Probe“ (grill 2026-12-18)."""
+    jetzt = 10_000_000.0
+    an, aus = sorted(_katalog_modelle())[:2]
+    runden = [{"ts": jetzt - 3600 + i * 600, "befunde": {an: "ok", aus: "timeout"}} for i in range(6)]
+    zeilen = probe_mod.zeitdiagramm(runden, stunden=1, spalten=60, jetzt=jetzt)  # 1 min je Zeichen, Takt 10 min
+    z = probe_mod.ZEICHEN
+    zeile_an = next(x for x in zeilen if an in x)
+    assert z["leer"] not in zeile_an.split(an, 1)[1], "zwischen zwei Runden gilt der letzte Befund"
+    assert "aus seit ≤ " in next(x for x in zeilen if aus in x), "Ausfall schon bei Verlaufsbeginn: offener Beginn"
