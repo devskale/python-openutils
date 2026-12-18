@@ -967,12 +967,12 @@ def decide(
     Routing über den Gateway (``{base_url}/systemone`` — uniioai-proxy →
     nativer Endpoint, z.B. hab → d1-2B auf dgx) mit derselben Auflösung wie
     call_llm (package/task-Defaults, Gateway-Default-base_url, credgoo-
-    bearer). ``model`` ist explizit (ModelRef-Form ``"hab@LiquidAI/d1-2B"``):
-    Decision-Modelle sind keine Chat-Defaults, Backups gibt es bewusst keine
-    (das Model IST der Spezialist) — transiente Fehler (429/5xx/network)
-    retryen nach der resolved RetryPolicy inkl. Retry-After; permanente Fehler
-    (PERMANENT_ERRORS: not_found, auth_error, bad_request) scheitern nach EINEM
-    Versuch — kein Backoff, wie call_llm.
+    bearer). ``model`` (ModelRef-Form ``"hab@LiquidAI/d1-2B"``) ersetzt nur das
+    Erstmodell. Die Kette ist die der Aufgabe, aber nur mit Gliedern, die der
+    Katalog als ``surface: systemone`` führt — Chat-Backups können keine
+    Entscheidungen. Fällt ein Glied aus (5xx/Timeout/Netz) oder scheitert es
+    permanent, folgt sofort das nächste; ausgefallene Glieder überspringt die
+    Box wie bei call_llm. 429 wartet nach der RetryPolicy inkl. Retry-After.
 
     Raises LLMChainExhausted bei Erschöpfung (fo-t7-Konvention).
     Returns das ``answers``-Dict, z.B. ``{"garbling": {"type": "choice",
@@ -983,40 +983,57 @@ def decide(
     cfg = resolve_model(package=package, client=client, task=task)
     if not cfg.base_url:
         raise RuntimeError("decide(): keine base_url konfiguriert (Gateway-Default fehlt) — KONTEXT_MODELS_YML prüfen")
-    ref = ModelRef.parse(model) if model else cfg.primary  # task-resolved oder explicit
-    payload = {"model": str(ref), "state": state, "questions": questions}
+    kette = _entscheidungs_kette(cfg, model)
     url = cfg.base_url.rstrip("/") + "/systemone"
-
     attempts = max_attempts or cfg.retry.attempts
     deadline = time.monotonic() + _decision_policy().max_wait  # Warte-Budget: Takt, Cooldown und Backoff zusammen
-    err: BaseException = RuntimeError("not attempted")
-    for attempt in range(attempts):
-        try:
-            d = _systemone_post(url, cfg.bearer, payload, timeout=timeout, deadline=deadline)
-            answers = d.get("answers")
-            if not isinstance(answers, dict) or not answers:
-                raise RuntimeError(f"empty_response: systemone lieferte keine answers ({str(d)[:120]})")
-            return answers
-        except DecisionWaitTooLong as exc:
-            err = exc
-            break  # Warte-Budget erschöpft — nicht weiter blockieren
-        except Exception as exc:
-            err = exc
-        kind = classify_error(err)
-        if kind in PERMANENT_ERRORS:
-            break
-        ra = _extract_retry_after(err) if kind == "rate_limited" else None
-        if kind == "rate_limited":
-            # Decision-Takt: gemeinsamer, progressiver Cooldown für alle Threads und Prozesse der Box
-            _pace_note_rate_limit(retry_after=ra)
-        if attempt < attempts - 1:
-            delay = cfg.retry.delay_for(attempt + 1, ra)
-            if time.monotonic() + delay > deadline + 1e-9:
-                err = DecisionWaitTooLong(delay, _decision_policy().max_wait)
-                break
-            time.sleep(delay)
-    emit_alarm("alarm", ref.provider, ref.model, classify_error(err), str(err), package=package, client=client)
-    raise LLMChainExhausted(f"decide({ref}): {str(err)[:160]}")
+    fehler: list[str] = []
+    for i, ref in enumerate(kette):
+        ersatz_folgt = i < len(kette) - 1
+        payload = {"model": str(ref), "state": state, "questions": questions}
+        err: BaseException = RuntimeError("not attempted")
+        for attempt in range(attempts):
+            try:
+                d = _systemone_post(url, cfg.bearer, payload, timeout=timeout, deadline=deadline)
+                answers = d.get("answers")
+                if not isinstance(answers, dict) or not answers:
+                    raise RuntimeError(f"empty_response: systemone lieferte keine answers ({str(d)[:120]})")
+                _merke_erfolg(ref)
+                return answers
+            except DecisionWaitTooLong as exc:
+                err = exc
+                break  # Warte-Budget erschöpft — nicht weiter blockieren
+            except Exception as exc:
+                err = exc
+            kind = classify_error(err)
+            if kind in PERMANENT_ERRORS or (ersatz_folgt and kind in _AUSFALL_ARTEN):
+                break  # permanent, oder ein Ersatz steht bereit — nicht auf das ausgefallene warten
+            ra = _extract_retry_after(err) if kind == "rate_limited" else None
+            if kind == "rate_limited":
+                # Decision-Takt: gemeinsamer, progressiver Cooldown für alle Threads und Prozesse der Box
+                _pace_note_rate_limit(retry_after=ra)
+            if attempt < attempts - 1:
+                delay = cfg.retry.delay_for(attempt + 1, ra)
+                if time.monotonic() + delay > deadline + 1e-9:
+                    err = DecisionWaitTooLong(delay, _decision_policy().max_wait)
+                    break
+                time.sleep(delay)
+        vermerk = _merke_ausfall(ref, classify_error(err))
+        emit_alarm("alarm", ref.provider, ref.model, classify_error(err), str(err) + vermerk,
+                   package=package, client=client)
+        fehler.append(f"{ref}: {str(err)[:160]}")
+        if isinstance(err, DecisionWaitTooLong):
+            break  # das Budget gilt für den ganzen Aufruf
+    raise LLMChainExhausted(f"decide({' → '.join(str(r) for r in kette)}): {' | '.join(fehler)}")
+
+
+def _entscheidungs_kette(cfg: ResolvedConfig, model: str | None) -> list[ModelRef]:
+    """Erstmodell (ausdrücklich oder aus der Aufgabe) plus die Backups, die Entscheidungen können
+    (Katalog ``surface: systemone``); ausgefallene Glieder überspringt ``_kette``."""
+    erst = ModelRef.parse(model) if model else cfg.primary
+    backups = [b for b in cfg.backups
+               if b != erst and get_model_info(str(b)).get("surface") == "systemone"]
+    return _kette(replace(cfg, primary=erst, backups=backups))
 
 
 def call_llm_with_meta(
