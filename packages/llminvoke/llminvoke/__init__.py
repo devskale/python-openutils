@@ -511,17 +511,24 @@ def _kette(cfg: ResolvedConfig) -> list[ModelRef]:
 def _merke_ausfall(ref: ModelRef, art: str, *, sofort: bool = False) -> str:
     """Ausfall vermerken; Rückgabe: Zusatz für den Alarm, wenn die Box das Modell jetzt überspringt.
 
-    sofort: die aktive Probe hat es festgestellt — die Box überspringt es gleich, ohne weitere Ausfälle abzuwarten."""
+    sofort: die aktive Probe hat es festgestellt — die Box überspringt es gleich, ohne weitere Ausfälle abzuwarten.
+    Ist es schon pausiert, verlängert die Probe die Sperre um die erste Pause (sonst liefe sie zwischen zwei
+    Proben ab und Aufrufe zahlten wieder den Timeout) und meldet nichts Neues (Rückgabe leer, kein zweiter Alarm)."""
     if art not in _AUSFALL_ARTEN:
         return ""
     policy = resolve_outage_policy()
     _ausgefallen[(ref.provider, ref.model)] = time.monotonic() + policy.pauses[0]
     name, jetzt = f"{ref.provider}@{ref.model}", time.time()
+    verlaengert = False
 
     def vermerken(box: dict) -> dict:
+        nonlocal verlaengert
         alt = box.get(name) if isinstance(box.get(name), dict) else {}
         until = float(alt.get("until", 0.0))
-        if until > jetzt:  # schon pausiert: parallele Aufrufe verlängern nicht
+        if until > jetzt:  # schon pausiert: parallele Aufrufe verlängern nicht, die Probe schon
+            if sofort:
+                verlaengert = True
+                box[name] = {**alt, "last": jetzt, "until": max(until, jetzt + policy.pauses[0]), "kind": art}
             return box
         # liegt der letzte Ausfall lange zurück, beginnt die Zählung neu
         if jetzt - max(until, float(alt.get("last", 0.0))) > policy.pauses[-1]:
@@ -537,7 +544,7 @@ def _merke_ausfall(ref: ModelRef, art: str, *, sofort: bool = False) -> str:
 
     ergebnis = _box_read_write(vermerken, _ausfall_datei())
     until = float(ergebnis[1][name]["until"]) if ergebnis else 0.0
-    if until <= jetzt:
+    if until <= jetzt or verlaengert:
         return ""
     return f" — vorübergehend ausgefallen, wird bis {time.strftime('%H:%M', time.localtime(until))} übersprungen"
 

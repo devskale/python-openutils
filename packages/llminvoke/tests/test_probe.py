@@ -111,3 +111,22 @@ def test_json_ausgabe(monkeypatch, capsys):
     daten = json.loads(capsys.readouterr().out)
     assert {b["modell"] for b in daten["befunde"]} == _katalog_modelle()
     assert daten["gesperrt"] == {}
+
+
+def test_dauerausfall_sperre_haelt_bis_zur_naechsten_probe_und_alarmiert_einmal(monkeypatch):
+    """Probe-Takt länger als die erste Pause darf keine Lücke lassen (GLM 2026-12-18): jede Probe verlängert."""
+    import llminvoke as li
+    from llminvoke.config import resolve_outage_policy
+
+    erstes = rollen()[(_load_registry().get("default") or {})["rolle"]][0]
+    alarme = []
+    monkeypatch.setattr(probe_mod, "emit_alarm", lambda *a, **k: alarme.append(a))
+    uhr = [li.time.time()]
+    monkeypatch.setattr(li.time, "time", lambda: uhr[0])
+    takt = resolve_outage_policy().pauses[0] * 0.9  # knapp unter der ersten Pause
+    _transport(monkeypatch, tot={erstes})
+    for _ in range(4):
+        probe_mod.probe()
+        uhr[0] += takt
+        assert erstes in model_outages(), "Sperre lief zwischen zwei Proben ab"
+    assert [a for a in alarme if erstes.endswith(a[2])] == [alarme[0]], "nur die neue Sperre alarmiert"
