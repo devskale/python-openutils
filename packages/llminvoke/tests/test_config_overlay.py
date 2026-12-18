@@ -85,7 +85,9 @@ def _katalog_ersatz(reg, p, t):
     eff = config._chain(reg, p, t)
     if "backups" in eff:
         return [str(b) for b in eff["backups"]]
-    return list((reg.get("rollen") or {}).get(eff.get("rolle"), []))[1:]
+    kette = list((reg.get("rollen") or {}).get(eff.get("rolle"), []))
+    # eigenes Modell zur Rolle: der Ersatz ist die Rollenkette ohne dieses Modell (config._rolle_aufloesen)
+    return [m for m in kette if m != str(eff["model"])] if eff.get("model") else kette[1:]
 
 
 def _pins():

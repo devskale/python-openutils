@@ -343,7 +343,9 @@ packages:
       # Rolle, Zertifikatsbezeichnung oder ein anderer (agentos auditflow/unterzeichner.py).
       unterzeichner: {rolle: entscheidung}
       # System-One-Decision: Was sagt ein freier Eintrag im Preisblatt, „in Pos. 2 enthalten“ oder „auf Anfrage“ (agentos preisblatt2/eintraege.yml).
-      preiseintrag: {rolle: entscheidung}
+      # 2026-12-18 (Owner): d1-3b zuerst, die Rolle liefert d1-2B als Ersatz. Messbatterie agentos/tests/batterien/preiseintraege.yml:
+      # tu@d1-3b 40/49 ohne Fehldeutung über der Schwelle, hab@d1-2B 28/49 mit einer („Preis in Stichsäge enthalten“ → preis_offen).
+      preiseintrag: {rolle: entscheidung, model: tu@d1-3b}
       stepRetrieve: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
