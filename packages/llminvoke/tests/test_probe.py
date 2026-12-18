@@ -6,6 +6,7 @@ Transport gemockt; Modelle und Texte kommen aus dem Katalog.
 import json
 
 import pytest
+
 from llminvoke import model_outages
 from llminvoke import probe as probe_mod
 from llminvoke.config import (
@@ -130,3 +131,70 @@ def test_dauerausfall_sperre_haelt_bis_zur_naechsten_probe_und_alarmiert_einmal(
         uhr[0] += takt
         assert erstes in model_outages(), "Sperre lief zwischen zwei Proben ab"
     assert [a for a in alarme if erstes.endswith(a[2])] == [alarme[0]], "nur die neue Sperre alarmiert"
+
+
+# ── Stufen, Verlauf, Zeitdiagramm (Owner 2026-12-18) ──────────────────────────────────────────
+
+@pytest.fixture
+def verlauf_datei(tmp_path, monkeypatch):
+    pfad = tmp_path / "verlauf.jsonl"
+    monkeypatch.setenv("LLMINVOKE_PROBE_VERLAUF", str(pfad))
+    return pfad
+
+
+def _stufen(monkeypatch) -> list[tuple[str, str, str]]:
+    gesehen = []
+    monkeypatch.setattr(probe_mod, "emit_alarm", lambda stufe, provider, model, art, msg, **k: gesehen.append((stufe, model, msg)))
+    return gesehen
+
+
+def test_neue_sperre_mit_ersatz_ist_nur_hinweis(monkeypatch, verlauf_datei):
+    from llminvoke.config import ALARM, HINWEIS
+
+    erstes = rollen()[(_load_registry().get("default") or {})["rolle"]][0]
+    stufen = _stufen(monkeypatch)
+    _transport(monkeypatch, tot={erstes})
+    probe_mod.probe()
+    assert [s for s, *_ in stufen] == [HINWEIS], "Ersatz übernimmt — der Nutzer muss es nicht wissen"
+    assert ALARM not in [s for s, *_ in stufen]
+
+
+def test_ganze_kette_aus_alarmiert_einmal(monkeypatch, verlauf_datei):
+    from llminvoke.config import ALARM
+
+    kette = rollen()[(_load_registry().get("default") or {})["rolle"]]
+    stufen = _stufen(monkeypatch)
+    _transport(monkeypatch, tot=set(kette))
+    probe_mod.probe()
+    probe_mod.probe()
+    alarme = [m for s, _, m in stufen if s == ALARM and " → ".join(kette) in m]
+    assert len(alarme) == 1, "nur die neu ganz ausgefallene Kette alarmiert, nicht jede Runde"
+
+
+def test_verlauf_haelt_jede_runde_und_vergisst_altes(monkeypatch, verlauf_datei):
+    import llminvoke.config as conf
+
+    _transport(monkeypatch, tot=set())
+    probe_mod.probe()
+    probe_mod.probe()
+    runden = probe_mod.verlauf()
+    assert len(runden) == 2 and set(runden[-1]["befunde"]) == _katalog_modelle()
+    behalten = conf.resolve_probe_policy().verlauf_stunden * 3600
+    uhr = probe_mod.time.time() + behalten + 1
+    monkeypatch.setattr(probe_mod.time, "time", lambda: uhr)
+    probe_mod.probe()
+    assert len(probe_mod.verlauf()) == 1, "Runden älter als verlauf_stunden fallen heraus"
+
+
+def test_zeitdiagramm_zeigt_aus_seit_und_je_modell_eine_zeile():
+    jetzt = 10_000_000.0
+    modelle = sorted(_katalog_modelle())[:2]
+    an, aus = modelle
+    runden = [{"ts": jetzt - 3600 + i * 600, "befunde": {an: "ok", aus: "ok" if i < 3 else "timeout"}}
+              for i in range(6)]
+    zeilen = probe_mod.zeitdiagramm(runden, stunden=1, spalten=6, jetzt=jetzt)
+    zeile = {m: next(z for z in zeilen if m in z) for m in modelle}
+    z = probe_mod.ZEICHEN
+    assert z["ok"] * 6 in zeile[an] and "aus seit" not in zeile[an]
+    assert z["ok"] * 3 + z["aus"] * 3 in zeile[aus] and "aus seit" in zeile[aus]
+    assert probe_mod.aus_seit(runden, aus) == runden[3]["ts"]

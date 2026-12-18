@@ -49,6 +49,8 @@ from llminvoke.config import (
     _extract_retry_after,
     _retry_after_from_headers,
     classify_error,
+    ALARM,
+    alarm_stufe,
     emit_alarm,
     get_model_info,
     is_dsgvo_provider,
@@ -460,7 +462,7 @@ def with_retry(
             time.sleep(r.delay_for(attempt + 1, ra))
     if alarm_provider or alarm_model:
         emit_alarm(
-            "alarm", alarm_provider or "?", alarm_model or "?",
+            ALARM, alarm_provider or "?", alarm_model or "?",
             classify_error(err), str(err), package=package, client=client,
         )
     return None
@@ -626,7 +628,7 @@ def _try_model(
 
     vermerk = _merke_ausfall(ref, classify_error(err))
     emit_alarm(
-        "alarm", ref.provider, ref.model,
+        alarm_stufe(ersatz_folgt), ref.provider, ref.model,
         classify_error(err), str(err) + vermerk,
         package=package, client=client,
     )
@@ -1030,7 +1032,8 @@ def decide(
                     break
                 time.sleep(delay)
         vermerk = _merke_ausfall(ref, classify_error(err))
-        emit_alarm("alarm", ref.provider, ref.model, classify_error(err), str(err) + vermerk,
+        emit_alarm(alarm_stufe(ersatz_folgt and not isinstance(err, DecisionWaitTooLong)),
+                   ref.provider, ref.model, classify_error(err), str(err) + vermerk,
                    package=package, client=client)
         fehler.append(f"{ref}: {str(err)[:160]}")
         if isinstance(err, DecisionWaitTooLong):
@@ -1404,6 +1407,7 @@ def _member_events(
     package: str | None,
     client: str | None,
     state: dict,
+    ersatz_folgt: bool = False,
 ):
     """Events of ONE chain member (first chunk + rest) — the single place a stream is read.
 
@@ -1427,7 +1431,7 @@ def _member_events(
     except Exception as exc:
         state["clean"] = False
         emit_alarm(
-            "alarm", ref.provider, ref.model,
+            alarm_stufe(replay and ersatz_folgt), ref.provider, ref.model,
             classify_error(exc),
             str(exc) + (" (mid-stream, Replay → nächstes Glied)" if replay else " (mid-stream)"),
             package=package, client=client,
@@ -1464,14 +1468,15 @@ def _stream_chain(
 
     before_first = 0
     mid_stream = 0
-    for ref in _kette(cfg):
+    kette = _kette(cfg)
+    for ref in kette:
         try:
             stream, first = _start_stream(ref, cfg, msgs, merged_kwargs)
         except Exception as exc:
             before_first += 1
             vermerk = _merke_ausfall(ref, classify_error(exc))
             emit_alarm(
-                "alarm", ref.provider, ref.model,
+                alarm_stufe(ref is not kette[-1]), ref.provider, ref.model,
                 classify_error(exc), str(exc) + vermerk,
                 package=package, client=client,
             )
@@ -1479,7 +1484,8 @@ def _stream_chain(
 
         _merke_erfolg(ref)
         state = {"clean": True}
-        events = _member_events(first, stream, ref, replay=replay, package=package, client=client, state=state)
+        events = _member_events(first, stream, ref, replay=replay, package=package, client=client, state=state,
+                                ersatz_folgt=ref is not kette[-1])
         if not replay:
             # first token obtained — drain the rest, no backup (Q20)
             yield from events

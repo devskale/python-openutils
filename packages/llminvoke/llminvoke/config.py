@@ -58,6 +58,9 @@ __all__ = [
     "get_model_info",
     "is_dsgvo_provider",
     "classify_error",
+    "ALARM",
+    "HINWEIS",
+    "alarm_stufe",
 ]
 
 _logger = logging.getLogger("llminvoke.config")
@@ -143,6 +146,9 @@ class ProbePolicy:
     timeout: float                   # s je Modell — wer länger schweigt, gilt als ausgefallen
     chat: str                        # Nachricht an Chat-Modelle
     entscheidung: dict               # {state, questions} an Entscheidungsmodelle (surface: systemone)
+    verlauf_stunden: float           # so lange bleibt der Verlauf (Zeitdiagramm) je Box erhalten
+    diagramm_stunden: float          # Zeitdiagramm: gezeigter Zeitraum
+    diagramm_spalten: int            # Zeitdiagramm: Zeichen je Zeile
 
 
 @dataclass(frozen=True)
@@ -491,10 +497,14 @@ def resolve_probe_policy() -> ProbePolicy:
     raw = _deep_merge(catalog, overlay).get("probe") or {}
     try:
         policy = ProbePolicy(timeout=float(raw["timeout"]), chat=str(raw["chat"]),
-                             entscheidung=dict(raw["entscheidung"]))
+                             entscheidung=dict(raw["entscheidung"]),
+                             verlauf_stunden=float(raw["verlauf_stunden"]),
+                             diagramm_stunden=float(raw["diagramm"]["stunden"]),
+                             diagramm_spalten=int(raw["diagramm"]["spalten"]))
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"models.yml: default.probe unvollständig ({exc}) — timeout, chat, entscheidung") from exc
-    if policy.timeout <= 0 or not {"state", "questions"} <= set(policy.entscheidung):
+        raise ValueError(f"models.yml: default.probe unvollständig ({exc}) — timeout, chat, entscheidung, "
+                         "verlauf_stunden, diagramm.stunden, diagramm.spalten") from exc
+    if policy.timeout <= 0 or policy.diagramm_spalten <= 0 or not {"state", "questions"} <= set(policy.entscheidung):
         raise ValueError("models.yml: default.probe — timeout > 0, entscheidung mit state und questions")
     return policy
 
@@ -1081,6 +1091,17 @@ def _retry_after_from_headers(headers: Any) -> float | None:
 # Alarm emission (structured log — the worker endpoint reads these)
 # ════════════════════════════════════════════════════════════════════════
 
+# Stufen eines Alarms (Owner 2026-12-18): fällt ein Glied aus und ein Ersatz übernimmt, ist für den Nutzer alles
+# in Ordnung — HINWEIS, nur im Status sichtbar (health, /mon, Alarm-Log). ALARM nur, wenn kein Ersatz mehr folgt.
+ALARM = "alarm"
+HINWEIS = "hinweis"
+
+
+def alarm_stufe(ersatz_folgt: bool) -> str:
+    """HINWEIS, wenn nach dem Ausfall noch ein Glied der Kette übernimmt, sonst ALARM."""
+    return HINWEIS if ersatz_folgt else ALARM
+
+
 def emit_alarm(
     severity: str,
     provider: str,
@@ -1093,8 +1114,8 @@ def emit_alarm(
 ) -> None:
     """Emit a structured alarm log entry (JSON).
 
-    ``severity`` is ``"alarm"`` (empty/failure) — the worker's alarm endpoint
-    aggregates these for healthcheck/UI surfacing (ADR 0004 §6).
+    ``severity``: ``ALARM`` (kein Ersatz mehr, der Aufruf scheitert — die App zeigt es) oder ``HINWEIS``
+    (ein Ersatz übernimmt — nur im Status). Der Worker sammelt beide (ADR 0004 §6); ``alarm_stufe`` wählt.
     """
     entry = {
         "ts": time.time(),

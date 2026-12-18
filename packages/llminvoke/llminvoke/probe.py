@@ -6,16 +6,22 @@ schickt jedem Modell der Rollen und Pins den kleinsten Aufruf seiner Oberfläche
 und schreibt das Ergebnis in denselben Box-Merker: Ausfall → die Box überspringt das Modell sofort,
 Erfolg → hebt die Sperre auf (der „halboffene“ Versuch des Circuit-Breaker-Musters).
 
-Texte, Timeout: ``default.probe`` im Katalog. Aufruf: ``python -m llminvoke.probe [--json]``.
+Stufen (Owner 2026-12-18): übernimmt ein Ersatz, ist für den Nutzer alles in Ordnung — eine neue Sperre ist ein
+HINWEIS, nur im Status. ALARM nur, wenn eine ganze Kette neu ausfällt (kein Ersatz mehr).
+
+Verlauf: jede Runde eine Zeile je Box (``verlauf_datei``), daraus das Zeitdiagramm (``--verlauf``, health llm).
+Texte, Timeout, Verlauf, Diagramm: ``default.probe`` im Katalog. Aufruf: ``python -m llminvoke.probe [--json|--verlauf]``.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from llminvoke import (
     _get_openai_client,
@@ -25,6 +31,8 @@ from llminvoke import (
     model_outages,
 )
 from llminvoke.config import (
+    ALARM,
+    HINWEIS,
     ModelRef,
     _load_registry,
     classify_error,
@@ -54,25 +62,130 @@ class Befund:
     meldung: str = ""
 
 
-def ziele() -> list[Ziel]:
-    """Jedes Modell, das eine Aufgabe dieser Box erreichen kann: alle Ketten aller Aufgaben (mit
-    Box-Overlay und Flottendatei) plus jede Rolle — in Reihenfolge, ohne Doppelte."""
+def _aufloesungen() -> list:
+    """Die aufgelöste Konfiguration jeder Aufgabe dieser Box (Standard zuerst), mit Overlay und Flottendatei."""
     reg = _load_registry()
     slots: list[tuple[str | None, str | None]] = [(None, None)]
     for paket, pc in (reg.get("packages") or {}).items():
         slots.append((paket, None))
         slots.extend((paket, t) for t in (pc.get("tasks") or {}))
+    return [resolve_model(package=paket, task=aufgabe) for paket, aufgabe in slots]
+
+
+def ketten() -> list[tuple[str, ...]]:
+    """Jede Kette, die eine Aufgabe oder Rolle dieser Box nutzt — ohne Doppelte."""
+    out = {tuple(str(r) for r in cfg.chain) for cfg in _aufloesungen()}
+    out |= {tuple(k) for k in rollen().values()}
+    return sorted(out)
+
+
+def ziele() -> list[Ziel]:
+    """Jedes Modell, das eine Aufgabe dieser Box erreichen kann: alle Ketten aller Aufgaben (mit
+    Box-Overlay und Flottendatei) plus jede Rolle — in Reihenfolge, ohne Doppelte."""
     out: dict[str, Ziel] = {}
-    standard = None
-    for paket, aufgabe in slots:
-        cfg = resolve_model(package=paket, task=aufgabe)
-        standard = standard or cfg
+    aufl = _aufloesungen()
+    standard = aufl[0]
+    for cfg in aufl:
         for ref in cfg.chain:
             out.setdefault(str(ref), Ziel(str(ref), cfg.base_url, cfg.bearer, cfg.bare_model))
     for kette in rollen().values():
         for m in kette:
             out.setdefault(m, Ziel(m, standard.base_url, standard.bearer, standard.bare_model))
     return list(out.values())
+
+
+# ── Verlauf ────────────────────────────────────────────────────────────────────────────────────
+
+def verlauf_datei() -> Path | None:
+    """Verlauf der Box; LLMINVOKE_PROBE_VERLAUF setzt ihn, unter pytest nur so (wie der Ausfall-Merker)."""
+    explicit = os.environ.get("LLMINVOKE_PROBE_VERLAUF")
+    if explicit or os.environ.get("PYTEST_CURRENT_TEST"):
+        return Path(explicit) if explicit else None
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "llminvoke/probe-verlauf.jsonl"
+
+
+def verlauf() -> list[dict]:
+    """Runden ``{"ts", "befunde": {modell: "ok" | Fehlerart}}``, älteste zuerst."""
+    pfad = verlauf_datei()
+    if not pfad or not pfad.exists():
+        return []
+    out = []
+    for zeile in pfad.read_text(encoding="utf-8").splitlines():
+        try:
+            e = json.loads(zeile)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and isinstance(e.get("befunde"), dict):
+            out.append(e)
+    return out
+
+
+def _verlauf_schreiben(runde: dict, behalten_s: float) -> list[dict]:
+    """Runde anhängen, Älteres als ``behalten_s`` verwerfen; Rückgabe: der Verlauf vor dieser Runde."""
+    pfad = verlauf_datei()
+    alt = verlauf()
+    if not pfad:
+        return alt
+    neu = [e for e in alt if runde["ts"] - float(e.get("ts", 0)) <= behalten_s] + [runde]
+    pfad.parent.mkdir(parents=True, exist_ok=True)
+    tmp = pfad.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in neu), encoding="utf-8")
+    tmp.replace(pfad)
+    return alt
+
+
+# ── Zeitdiagramm ───────────────────────────────────────────────────────────────────────────────
+
+ZEICHEN = {"ok": "█", "aus": "▁", "gemischt": "▄", "leer": "·"}
+_FARBE = {"ok": "\033[32m", "aus": "\033[31m", "gemischt": "\033[33m", "leer": "\033[2m"}
+
+
+def aus_seit(eintraege: list[dict], modell: str) -> float | None:
+    """Seit wann ein Modell durchgehend ausfällt (erste Fehlrunde nach dem letzten Erfolg); None = läuft."""
+    seit = None
+    for e in eintraege:
+        art = e["befunde"].get(modell)
+        if art is None:
+            continue
+        seit = None if art == "ok" else (seit or float(e["ts"]))
+    return seit
+
+
+def zeitdiagramm(eintraege: list[dict], *, stunden: float, spalten: int, jetzt: float | None = None,
+                 farbe: bool = False) -> list[str]:
+    """Je Modell eine Zeile: ein Zeichen je Zeitabschnitt (█ antwortet, ▁ aus, ▄ teils, · keine Probe)."""
+    jetzt = jetzt or time.time()
+    start, breite = jetzt - stunden * 3600, stunden * 3600 / spalten
+    modelle: list[str] = []
+    for e in eintraege:
+        modelle.extend(m for m in e["befunde"] if m not in modelle)
+    if not modelle:
+        return ["  (noch kein Verlauf — die Probe schreibt ihn je Runde)"]
+    namen = max(len(m) for m in modelle)
+
+    def malen(art: str) -> str:
+        return f"{_FARBE[art]}{ZEICHEN[art]}\033[0m" if farbe else ZEICHEN[art]
+
+    achse = [" "] * spalten
+    for i in range(0, spalten, max(6, spalten // 6)):  # etwa sechs Zeitmarken, mindestens eine Marke breit
+        marke = time.strftime("%H:%M", time.localtime(start + i * breite))
+        if i + len(marke) <= spalten:
+            achse[i:i + len(marke)] = marke
+    zeilen = [f"  {'':<{namen}}  {''.join(achse)}"]
+    for m in modelle:
+        felder = [[] for _ in range(spalten)]
+        for e in eintraege:
+            i = int((float(e["ts"]) - start) // breite)
+            if 0 <= i < spalten and m in e["befunde"]:
+                felder[i].append(e["befunde"][m] == "ok")
+        zeile = "".join(malen("leer" if not f else "ok" if all(f) else "aus" if not any(f) else "gemischt")
+                        for f in felder)
+        seit = aus_seit(eintraege, m)
+        rest = f"  aus seit {time.strftime('%H:%M', time.localtime(seit))}" if seit else ""
+        zeilen.append(f"  {m:<{namen}}  {zeile}{rest}")
+    zeilen.append(f"  {'':<{namen}}  {ZEICHEN['ok']} antwortet  {ZEICHEN['aus']} aus  {ZEICHEN['gemischt']} teils  "
+                  f"{ZEICHEN['leer']} keine Probe  (ein Zeichen = {breite / 60:.0f} min)")
+    return zeilen
 
 
 def pruefe(ziel: Ziel, timeout: float, chat: str, entscheidung: dict) -> Befund:
@@ -102,7 +215,9 @@ def pruefe(ziel: Ziel, timeout: float, chat: str, entscheidung: dict) -> Befund:
 
 
 def probe() -> list[Befund]:
-    """Alle Ziele prüfen und den Box-Merker setzen; ein Alarm, wenn ein Modell neu gesperrt wird."""
+    """Alle Ziele prüfen, den Box-Merker setzen, die Runde in den Verlauf schreiben.
+
+    Neue Sperre → HINWEIS (ein Ersatz übernimmt). Fällt eine ganze Kette neu aus → ALARM."""
     policy = resolve_probe_policy()
     befunde = []
     for ziel in ziele():
@@ -113,8 +228,17 @@ def probe() -> list[Befund]:
         else:
             vermerk = _merke_ausfall(ref, b.art, sofort=True)
             if vermerk:
-                emit_alarm("alarm", ref.provider, ref.model, b.art, f"Probe: {b.meldung}{vermerk}", package="probe")
+                emit_alarm(HINWEIS, ref.provider, ref.model, b.art, f"Probe: {b.meldung}{vermerk}", package="probe")
         befunde.append(b)
+    runde = {"ts": time.time(), "befunde": {b.modell: b.art for b in befunde}}
+    vorher = _verlauf_schreiben(runde, policy.verlauf_stunden * 3600)
+    letzte = vorher[-1]["befunde"] if vorher else {}
+    for kette in ketten():
+        if all(runde["befunde"].get(m, "ok") != "ok" for m in kette) and \
+                not all(letzte.get(m, "ok") != "ok" for m in kette):
+            ref = ModelRef.parse(kette[0])
+            emit_alarm(ALARM, ref.provider, ref.model, runde["befunde"][kette[0]],
+                       f"Probe: ganze Kette aus, kein Ersatz ({' → '.join(kette)})", package="probe")
     return befunde
 
 
@@ -126,7 +250,17 @@ def main(argv: list[str] | None = None) -> int:
                     "hebt auf). Läuft per Timer; Exit 0 auch bei ausgefallenen Modellen — die stehen im Befund.",
     )
     parser.add_argument("--json", action="store_true", help="Befunde und gesperrte Modelle als JSON")
+    parser.add_argument("--verlauf", action="store_true",
+                        help="nicht prüfen, nur das Zeitdiagramm aus dem Verlauf dieser Box zeigen")
+    parser.add_argument("--stunden", type=float, help="Zeitraum des Diagramms (Standard: default.probe.diagramm)")
+    parser.add_argument("--farbe", action="store_true", help="Diagramm farbig (ANSI)")
     args = parser.parse_args(argv)
+    if args.verlauf:
+        policy = resolve_probe_policy()
+        for zeile in zeitdiagramm(verlauf(), stunden=args.stunden or policy.diagramm_stunden,
+                                  spalten=policy.diagramm_spalten, farbe=args.farbe):
+            print(zeile)
+        return 0
     befunde = probe()
     gesperrt = model_outages()
     if args.json:

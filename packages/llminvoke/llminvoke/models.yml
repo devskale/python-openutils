@@ -202,6 +202,8 @@ default:
       state: "Wien liegt in Österreich."
       questions:
         probe: {type: choice, instructions: "Stimmt die Aussage?", criteria: {"yes": "stimmt", "no": "stimmt nicht"}}
+    verlauf_stunden: 24        # Verlauf je Box (Zeitdiagramm in health llm, python -m llminvoke.probe --verlauf)
+    diagramm: {stunden: 6, spalten: 48}   # Zeitdiagramm: Zeitraum und Breite (ein Zeichen = stunden/spalten)
   repetition:                  # Endlosschleife (Modell wiederholt ein Muster ohne Ende): das Gateway erkennt und meldet sie (code: repetition_loop)
     retry_temperature: 0.7     # Mindesttemperatur der Wiederholung — bei niedriger Temperatur kehrt dieselbe Schleife meist wieder
     # Vermeidung: mit JSON-Vertrag ist beliebig viel Leerraum erlaubt, dort beginnt die Schleife — der Satz geht an jede solche Anfrage

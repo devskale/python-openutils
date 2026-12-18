@@ -15,8 +15,7 @@ from __future__ import annotations
 import pytest
 
 import llminvoke
-from llminvoke import call_llm
-from llminvoke import LLMChainExhausted
+from llminvoke import LLMChainExhausted, call_llm
 from llminvoke.config import ModelRef, ResolvedConfig, RetryPolicy
 
 
@@ -322,3 +321,32 @@ def test_pause_der_box_waechst_und_erfolg_hebt_sie_auf(patched):
     uhr[0] += policy.pauses[-1] + 1
     assert llminvoke._merke_ausfall(ref, "timeout") == ""   # alter Einzelausfall zählt nicht mehr
     assert llminvoke._merke_ausfall(ref, "rate_limited") == ""
+
+from llminvoke.config import ALARM, HINWEIS
+
+
+def _stufen(mp) -> list[tuple[str, str]]:
+    """Alarm-Stufen je Modell (Owner 2026-12-18: Ersatz übernimmt → Hinweis, nur ohne Ersatz Alarm)."""
+    gesehen: list[tuple[str, str]] = []
+    mp.setattr(llminvoke, "emit_alarm", lambda stufe, provider, model, *a, **k: gesehen.append((model, stufe)))
+    return gesehen
+
+
+def test_call_llm_ersatz_uebernimmt_ist_hinweis(patched):
+    mp, _ = patched
+    stufen = _stufen(mp)
+    inv, _ = make_invoke({"m1": [("raise", "Error code: 500")], "m2": [("ok", "ersatz")]})
+    mp.setattr(llminvoke, "invoke_llm", inv)
+    assert llminvoke.call_llm("x", config=cfg(backups=("p2@m2",))) == "ersatz"
+    assert stufen == [("m1", HINWEIS)]
+
+def test_call_llm_letztes_glied_aus_ist_alarm(patched):
+    mp, _ = patched
+    stufen = _stufen(mp)
+    inv, _ = make_invoke({"m1": [("raise", "Error code: 500")], "m2": [("raise", "Error code: 500")]})
+    mp.setattr(llminvoke, "invoke_llm", inv)
+    try:
+        llminvoke.call_llm("x", config=cfg(backups=("p2@m2",)))
+    except llminvoke.LLMChainExhausted:
+        pass
+    assert stufen[0] == ("m1", HINWEIS) and stufen[-1] == ("m2", ALARM)

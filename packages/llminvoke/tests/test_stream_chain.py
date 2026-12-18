@@ -205,3 +205,24 @@ def test_stream_llm_mit_denken_laesst_finish_und_werkzeug_aus_dem_text(monkeypat
     ]
     assert all(isinstance(p, StreamPiece) for p in out)
     assert "".join(out) == "Ich denk Hallo Welt"
+
+from llminvoke.config import ALARM, HINWEIS
+
+
+def _stufen(mp) -> list[tuple[str, str]]:
+    """Alarm-Stufen je Modell (Owner 2026-12-18: Ersatz übernimmt → Hinweis, nur ohne Ersatz Alarm)."""
+    gesehen: list[tuple[str, str]] = []
+    mp.setattr(llminvoke, "emit_alarm", lambda stufe, provider, model, *a, **k: gesehen.append((model, stufe)))
+    return gesehen
+
+
+def test_stream_ersatz_uebernimmt_ist_hinweis_sonst_alarm(monkeypatch):
+    planen(monkeypatch, {"m1": RuntimeError("timeout: m1"), "m2": ([Chunk(content="B")], Chunk(content="A"))})
+    stufen = _stufen(monkeypatch)
+    assert list(stream_llm(config=cfg(), messages=MSGS)) == ["A", "B"]
+    assert stufen == [("m1", HINWEIS)]
+    planen(monkeypatch, {"m1": RuntimeError("timeout: m1"), "m2": RuntimeError("timeout: m2")})
+    stufen.clear()
+    llminvoke._ausgefallen.clear()
+    assert list(stream_llm(config=cfg(), messages=MSGS)) == []
+    assert stufen == [("m1", HINWEIS), ("m2", ALARM)]

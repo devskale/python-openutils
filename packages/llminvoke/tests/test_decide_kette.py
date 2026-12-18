@@ -133,3 +133,33 @@ def test_ausdrueckliches_modell_behaelt_den_ersatz(monkeypatch, entscheidung):
     monkeypatch.setattr(llminvoke, "_systemone_post", _transport({kette[0]: ["503"], kette[1]: ["ok"]}, gesehen))
     decide("Text", {"q": {}}, model=kette[0], package=paket, task=aufgabe)
     assert gesehen == kette[:2]
+
+from llminvoke.config import ALARM, HINWEIS
+
+
+def _stufen(mp) -> list[tuple[str, str]]:
+    """Alarm-Stufen je Modell (Owner 2026-12-18: Ersatz übernimmt → Hinweis, nur ohne Ersatz Alarm)."""
+    gesehen: list[tuple[str, str]] = []
+    mp.setattr(llminvoke, "emit_alarm", lambda stufe, provider, model, *a, **k: gesehen.append((model, stufe)))
+    return gesehen
+
+
+def test_decide_ersatz_uebernimmt_ist_hinweis(monkeypatch, entscheidung):
+    paket, aufgabe, kette = entscheidung
+    stufen = _stufen(monkeypatch)
+    monkeypatch.setattr(llminvoke, "_systemone_post", _transport({kette[0]: ["503"], kette[1]: ["ok"]}, []))
+    llminvoke._ausgefallen.clear()
+    decide("s", {"q": {"type": "choice"}}, package=paket, task=aufgabe)
+    assert [s for _, s in stufen] == [HINWEIS]
+
+def test_decide_ganze_kette_aus_endet_mit_alarm(monkeypatch, entscheidung):
+    paket, aufgabe, kette = entscheidung
+    stufen = _stufen(monkeypatch)
+    monkeypatch.setattr(llminvoke, "_systemone_post", _transport({m: ["503"] for m in kette}, []))
+    monkeypatch.setattr(llminvoke.time, "sleep", lambda s: None)
+    llminvoke._ausgefallen.clear()
+    try:
+        decide("s", {"q": {"type": "choice"}}, package=paket, task=aufgabe)
+    except llminvoke.LLMChainExhausted:
+        pass
+    assert [s for _, s in stufen][-1] == ALARM and {s for _, s in stufen[:-1]} <= {HINWEIS}
