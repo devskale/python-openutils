@@ -218,6 +218,11 @@ class ResolvedConfig:
     thinking: str | None = None
     # Rolle, aus der die Kette stammt (ADR 0024); None = eigenes model/backups
     rolle: str | None = None
+    # Absicht der Aufgabe für das Sampling: "praezise" wählt auf der Modellkarte das präzise Profil, wo der
+    # Hersteller eines empfiehlt (Qwen mit Denken: 0.6 statt 1.0). None = das allgemeine Profil.
+    stil: str | None = None
+    # Der Aufruf hat die Temperatur ausdrücklich gesetzt: sie geht dem Profil der Modellkarte vor.
+    temperatur_fest: bool = False
 
     @property
     def chain(self) -> list[ModelRef]:
@@ -631,6 +636,37 @@ def normalize_thinking(value: Any) -> str | None:
     return str(value).strip().lower()
 
 
+#: Profilnamen auf der Modellkarte (``sampling``): je Denk-Modus, optional mit Zusatz für präzise Aufgaben.
+DENKEN, OHNE_DENKEN = "denken", "ohne_denken"
+SAMPLING_FELDER = ("temperature", "top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty")
+
+
+def denk_modus(ref: ModelRef, thinking: str | None, request_kwargs: dict | None) -> str:
+    """Denkt dieses Glied bei dieser Anfrage? Die Absicht (``thinking``) oder der Schalter in den request_kwargs
+    entscheidet; ein Modell ohne Ausschalter (``thinking_knobs.switch: null``, GLM) denkt auch bei „aus“ auf der
+    niedrigsten Stufe. Ohne Absicht denkt, wer es kann (``supports_thinking``) — der Server-Standard."""
+    kw = request_kwargs or {}
+    ctk = kw.get("chat_template_kwargs") or {}
+    aus = thinking in ("off", "none") or ctk.get("enable_thinking") is False or ctk.get("thinking") is False
+    if aus:
+        knobs = thinking_knobs_for(ref)
+        return DENKEN if knobs is not None and knobs["switch"] is None else OHNE_DENKEN
+    if thinking is not None or ctk.get("enable_thinking") is True:
+        return DENKEN
+    karte = (_load_registry().get("models") or {}).get(str(ref)) or {}
+    return DENKEN if karte.get("supports_thinking") else OHNE_DENKEN
+
+
+def sampling_profil(ref: ModelRef, modus: str, stil: str | None = None) -> dict[str, Any] | None:
+    """Das Sampling-Profil der Modellkarte (``sampling``) für Denk-Modus und Stil — die Empfehlung des Herstellers.
+    ``<modus>_<stil>`` vor ``<modus>``; None, wenn die Karte für den Modus nichts empfiehlt."""
+    profile = ((_load_registry().get("models") or {}).get(str(ref)) or {}).get("sampling") or {}
+    for name in ([f"{modus}_{stil}"] if stil else []) + [modus]:
+        if isinstance(profile.get(name), dict):
+            return {k: v for k, v in profile[name].items() if k in SAMPLING_FELDER}
+    return None
+
+
 def thinking_knobs_for(ref: ModelRef) -> dict[str, Any] | None:
     """Katalog-Eintrag ``thinking_knobs`` eines Modells oder None (kein Wissen → Legacy-Pfad).
 
@@ -826,6 +862,7 @@ def resolve_model(
     )
     thinking = normalize_thinking(eff.get("thinking"))   # off|none|minimal|low|medium|high|xhigh|max|on
     task_kwargs: dict = dict(eff.get("request_kwargs") or {})
+    stil = eff.get("stil") or None
 
     # ── build refs + DSGVO-filter backups ──
     primary = ModelRef.parse(primary_spec)
@@ -885,6 +922,7 @@ def resolve_model(
         bearer=bearer,
         thinking=thinking if je_glied else None,
         rolle=rolle,
+        stil=stil,
     )
 
 

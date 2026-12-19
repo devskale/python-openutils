@@ -52,7 +52,9 @@ from llminvoke.config import (
     ALARM,
     alarm_stufe,
     emit_alarm,
+    denk_modus,
     get_model_info,
+    sampling_profil,
     is_dsgvo_provider,
     resolve_decision_policy,
     resolve_outage_policy,
@@ -191,6 +193,7 @@ def _resolve_call_config(
     overrides: dict = {}
     if temperature is not None:
         overrides["temperature"] = float(temperature)
+        overrides["temperatur_fest"] = True
     if max_tokens is not None:
         overrides["max_tokens"] = int(max_tokens)
     if max_attempts is not None:
@@ -412,7 +415,7 @@ def invoke_llm(
         temperature=temperature,
         max_tokens=max_tokens,
         streaming=False,
-        **request_kwargs,
+        **_direkt(request_kwargs),
     )
     return prov.complete(request)
 
@@ -585,7 +588,7 @@ def _try_model(
     attempts = 1 if fail_fast else cfg.retry.attempts
     merged_kwargs = _glied_kwargs(ref, cfg, _deep_merge(cfg.request_kwargs, request_kwargs))
     err: BaseException = RuntimeError("not attempted")
-    temperature = cfg.temperature
+    temperature, merged_kwargs = _glied_sampling(ref, cfg, merged_kwargs)
     for attempt in range(attempts):
         try:
             response = invoke_llm(
@@ -1324,6 +1327,30 @@ def _glied_kwargs(ref: ModelRef, cfg: ResolvedConfig, request_kwargs: dict) -> d
     return _deep_merge(thinking_kwargs(cfg.thinking, thinking_knobs_for(ref)), request_kwargs)
 
 
+def _glied_sampling(ref: ModelRef, cfg: ResolvedConfig, request_kwargs: dict) -> tuple[float, dict]:
+    """Temperatur und Sampling für EIN Kettenglied (``request_kwargs`` schon mit dem Denk-Schalter dieses Glieds):
+    das Profil seiner Modellkarte für den Denk-Modus — die Empfehlung des Herstellers, wie vLLM sie aus
+    ``generation_config.json`` nähme, aber je Modus. Ein Ersatzmodell bekommt sein eigenes. Vorrang haben, was der
+    Aufruf ausdrücklich setzt (Temperatur, Sampling-Felder in den request_kwargs); ohne Profil gilt die Temperatur
+    der Aufgabe."""
+    profil = sampling_profil(ref, denk_modus(ref, cfg.thinking, request_kwargs), cfg.stil)
+    if not profil:
+        return cfg.temperature, request_kwargs
+    temperatur = float(profil.pop("temperature", cfg.temperature))
+    if cfg.temperatur_fest:
+        temperatur = cfg.temperature
+    return temperatur, (_deep_merge({"extra_body": profil}, request_kwargs) if profil else request_kwargs)
+
+
+def _direkt(request_kwargs: dict) -> dict:
+    """request_kwargs für den direkten uniinfer-Weg: was der Gateway-Weg als ``extra_body`` in den Body legt, reicht
+    uniinfer als ``extra`` durch."""
+    kw = dict(request_kwargs)
+    if isinstance(eb := kw.pop("extra_body", None), dict) and eb:
+        kw["extra"] = {**eb, **(kw.get("extra") or {})}
+    return kw
+
+
 def _start_stream(
     ref: ModelRef,
     cfg: ResolvedConfig,
@@ -1340,6 +1367,7 @@ def _start_stream(
     attempts = cfg.retry.attempts
     err: BaseException = RuntimeError("not attempted")
     request_kwargs = _glied_kwargs(ref, cfg, request_kwargs)
+    temperatur, request_kwargs = _glied_sampling(ref, cfg, request_kwargs)
 
     def oeffnen():
         """Eine Anfrage: ``(Strom, erstes Stück mit Inhalt)``"""
@@ -1356,7 +1384,7 @@ def _start_stream(
                 base_url=cfg.base_url, bearer=cfg.bearer,
                 provider=ref.provider, model=ref.model,
                 bare_model=cfg.bare_model, messages=msgs,
-                temperature=cfg.temperature, max_tokens=cfg.max_tokens,
+                temperature=temperatur, max_tokens=cfg.max_tokens,
                 request_kwargs=request_kwargs,
             )
         else:
@@ -1368,10 +1396,10 @@ def _start_stream(
             request = ChatCompletionRequest(
                 messages=msgs,
                 model=ref.model,
-                temperature=cfg.temperature,
+                temperature=temperatur,
                 max_tokens=cfg.max_tokens,
                 streaming=True,
-                **request_kwargs,
+                **_direkt(request_kwargs),
             )
             stream = prov.stream_complete(request)
         for chunk in stream:

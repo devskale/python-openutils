@@ -70,6 +70,10 @@ models:
     # Denken: Schalter des Qwen3-Templates (vLLM „Reasoning Outputs“; 2026-12-02 am
     # Gateway belegt: wird befolgt). Stufen laut TU-Modellseite; Default dort xhigh.
     thinking_knobs: {switch: enable_thinking, efforts: [low, medium, xhigh]}
+    # Sampling: Empfehlung des Herstellers je Denk-Modus (Modellkarte Qwen/Qwen3.8-27B, 2026-12-19); kein Greedy.
+    sampling:
+      denken: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0}
+      ohne_denken: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5}
     description: "Qwen 3.8 27B via TU Aqueduct — live verifiziert 2026-10-21 (Completion, Streaming 78 chunks, enable_thinking an/aus)"
   tu@glm-5.3-744b-experimental:
     context_window: 131072
@@ -82,6 +86,9 @@ models:
     # Token-Grenze. Das HF-Template nimmt nur low/high, sonst still max → hier
     # explizit auf [low, high, max] abbilden. Minimum = low.
     thinking_knobs: {switch: null, efforts: [low, high, max]}
+    # Sampling: Z.ai-Vorgabe (1.0 / 0.95; nur einen der beiden Werte verstellen). Ohne Ausschalter denkt GLM immer.
+    sampling:
+      denken: {temperature: 1.0, top_p: 0.95}
     description: "GLM 5.3 744B via TU Aqueduct (experimental) — GROSSMODELL für AAB-Reviews/offene Dokumente (User 2026-10-30). uniinfer: active/fresh, health B (0.901), tool_call verifiziert. DSGVO via tu-Provider."
   tu@deepseek-v4-vision-exp-284b:
     context_window: 393216
@@ -90,10 +97,20 @@ models:
     description: "DeepSeek-V4-Flash-Vision-Exp via TU Aqueduct („Unser Hauptmodell“, 2 Instanzen, Modellseite 2026-12-03). DSGVO via tu-Provider. Denken: `thinking: false` schaltet ab — 2026-12-03 am Gateway gemessen: 0 Denk-Tokens, 5–8 s; ohne Schalter 40–98 s bei über 1.000 Denk-Tokens, auch auf Stufe low."
     # vLLM „Reasoning Outputs“: die DeepSeek-Familie schaltet über `thinking` im Template.
     thinking_knobs: {switch: thinking, efforts: [low, high, max]}
+    # Sampling: mit Denken ignoriert DeepSeek temperature/top_p (API-Doku Thinking Mode) — kein Profil; ohne Denken
+    # empfiehlt die Modellkarte V4 1.0 / 1.0.
+    sampling:
+      ohne_denken: {temperature: 1.0, top_p: 1.0}
   hab@qwen3.6-35b:
     context_window: 131072
     max_output_tokens: 32768
     supports_thinking: true
+    # Sampling: Empfehlung des Herstellers je Denk-Modus (Modellkarte Qwen/Qwen3.6-35B-A3B, 2026-12-19). Kein Greedy —
+    # Temperatur 0 führt bei Qwen in Endlosschleifen. „_praezise“ = Qwen-Empfehlung für präzise Aufgaben (Code).
+    sampling:
+      denken: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 1.5}
+      denken_praezise: {temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0}
+      ohne_denken: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5}
     description: "Qwen 3.6 35B A3B auf DGX lokal (vLLM NVFP4, amd:18020) via uniinfer-Proxy hab — PRODUCTION-DEFAULT seit 2026-10-22 (Messreihe: ttfb ~40x schneller als Aqueduct; bekannt: ein Synthese-Prompt lief 5x leer → Aqueduct-Backup). Tool-Call VERIFIZIERT 2026-10-30 (DGX qwen3_xml-Parser, voller uniinfer-Pfad, auch enable_thinking:false) — ABER: im PA-React-Agent-Kontext ruft das Modell die Tools nicht freiwillig (E_BERUFL_001: 33s-Läufe ohne Tool-Runde vs. tu-3.8 mit recht_lesen+GISA) — Verhaltensfrage, kein Infra-Defekt."
   tu@d1-3b:
     context_window: 32768
@@ -232,7 +249,7 @@ default:
 # defaults; clients override the BUSINESS choice (which model) in clients.yml.
 packages:
   pdf2md:
-    temperature: 0.2
+    stil: praezise
     max_tokens: 4096
     tasks:
       # VLM-Aufrufe (polish/nail-auto-rescue/signatures-VLM) laufen über die
@@ -270,7 +287,7 @@ packages:
       # das Entscheidungsmodell ordnet jede Fundstelle ein.
       sammeln:
         rolle: klein
-        temperature: 0
+        stil: praezise
       einordnen: {rolle: entscheidung}
 
   strukt2meta:
@@ -284,11 +301,11 @@ packages:
     # dessen Ende verloren — 0.3.38 stellt es für alle Overlays wieder her).
     dsgvo_required: true
     max_tokens: 16384
-    temperature: 0.1  # constrained Klassifikation (2026-11-20: 0.7 sampelte selbstwidersprüchlich)
+    stil: praezise  # constrained Klassifikation (2026-11-20: 0.7 sampelte selbstwidersprüchlich)
     tasks:
-      unterschriften: {temperature: 0, thinking: off}  # wer muss was unterschreiben, einmal je Kriterium
-      schwellenwerte: {temperature: 0, thinking: off}  # welche Grenzwerte gelten, einmal je Kriterium
-      pruefebene: {temperature: 0, thinking: off}  # am Angebot oder erst im Vergleich entscheidbar, einmal je Kriterium
+      unterschriften: {stil: praezise, thinking: off}  # wer muss was unterschreiben, einmal je Kriterium
+      schwellenwerte: {stil: praezise, thinking: off}  # welche Grenzwerte gelten, einmal je Kriterium
+      pruefebene: {stil: praezise, thinking: off}  # am Angebot oder erst im Vergleich entscheidbar, einmal je Kriterium
       kriterien:
         # 2026-10-30 (User): GLM 5.3 744B als Grossmodell für den AAB-Review
         # (offene Dokumente). Zuvor hab@qwen3.6-35b (2026-10-22, 397b parkte).
@@ -323,19 +340,19 @@ packages:
     # existierende Lose aus Positions-Nummern; identischer Lauf bei 0.2-Regime
     # korrekt). Dokument-Lektüre und Zahlen-Extraktion brauchen enge Sampling-
     # Fenster; Kreativität kostet hier Richtigkeit.
-    temperature: 0.2
+    stil: praezise
     max_tokens: 10000
     tasks:
       # nothink steps — fast classification/routing/extraction (thinking wastes latency).
-      # temperature: 0 → these are deterministic classifications/extractions;
-      # variance there is pure noise (e.g. retrieval returning a phantom filename
-      # on one run but not another). Pinning 0 makes routing/retrieval/date stable.
-      stepRoute: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepPasRoute: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepNeedsContext: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepHinweisErledigt: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}  # hat der Prüfer den Softwarehinweis freigegeben?
-      stepVorgabeWerte: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}  # welche Werte gelten nach der Vorgabe des Prüfers?
-      stepAbgabeFormalie: {temperature: 0}  # Abgabe-Formalie (entscheide-formalie, Owner 2026-12-07: LLM statt Regex)
+      # stil: praezise → deterministische Klassifikation/Extraktion. Die Zahlen liefert die Modellkarte
+      # (``sampling``, Herstellerempfehlung je Denk-Modus, 2026-12-19); Temperatur 0 ist für Qwen kein Ziel —
+      # Greedy führt dort in Endlosschleifen. Stabilität kommt aus Prompt und Katalog, nicht aus Greedy.
+      stepRoute: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepPasRoute: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepNeedsContext: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepHinweisErledigt: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}  # hat der Prüfer den Softwarehinweis freigegeben?
+      stepVorgabeWerte: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}  # welche Werte gelten nach der Vorgabe des Prüfers?
+      stepAbgabeFormalie: {stil: praezise}  # Abgabe-Formalie (entscheide-formalie, Owner 2026-12-07: LLM statt Regex)
       # System-One-Decision (llminvoke.decide): Rolle jedes Datums im Prüftext (Datums-Glossar) —
       # die Software vergleicht nur mit den Fakten des Laufs (agentos auditflow/datumsrollen.py).
       datumsrolle: {rolle: entscheidung}
@@ -346,25 +363,24 @@ packages:
       # 2026-12-18 (Owner): bleibt bei der Rolle, hab@d1-2B zuerst, tu@d1-3b Ersatz. Messbatterie agentos/tests/batterien/preiseintraege.yml:
       # hab@d1-2B 28/49 mit einer Fehldeutung über der Schwelle („Preis in Stichsäge enthalten“ → preis_offen), tu@d1-3b 40/49 ohne.
       preiseintrag: {rolle: entscheidung}
-      stepRetrieve: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      precheck: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepDateExtract: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepRetrieve: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      precheck: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepDateExtract: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # AAB-Anforderungs-Extraktion (FAP gather) — 2026-10-30 (User): GLM 5.3
       # 744B als Grossmodell für AAB-Reviews (offene Dokumente).
       # 2026-12-02: `enable_thinking: false` allein ignoriert TU-GLM (wie bei kriterien) → `reasoning_effort: low`.
       # 2026-12-03: auch das war falsch — die Kombination ließ GLM in 4 von 5 Aufrufen lang
       # denken (Messung am Gateway). Jetzt Absicht statt Schalter, siehe strukt2meta.kriterien.
-      stepAabExtract: {temperature: 0.2, rolle: gross, thinking: off}  # AAB-Kette wie strukt2meta.kriterien (Owner 2026-12-03)
-      stepLoopFactsheet: {temperature: 0, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepAabExtract: {stil: praezise, rolle: gross, thinking: off}  # AAB-Kette wie strukt2meta.kriterien (Owner 2026-12-03)
+      stepLoopFactsheet: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # Orchestrator per-doc assessment — nothink. The per-doc call is a
       # structured classification (does THIS doc cover the criterion?) not deep
       # reasoning; thinking-off is ~7× faster (15s→2s) and it runs once per doc
       # (5+ calls = the dominant cost). Thinking still ON for the final verdict:
       # stepSynthesizeCriterion (conclude) + stepAssess (legacy batch) below.
-      stepOrchestrateDoc: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepOrchestrateDoc: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # thinking-enabled steps (deep analysis) — judgment steps.
-      # Hybrid nondeterminism policy: temperature 0.2 (low) as the DEFAULT —
-      # reproducible verdicts, keeps most of the reasoning flexibility vs 0.
+      # Urteilsschritte: stil: praezise (Modellkarte; Qwen mit Denken 0.6 statt 1.0).
       # Remaining variance on ambiguous verdicts is handled by worker-side
       # majority-vote escalation on low-confidence results (see
       # auditflow-nondeterminism issue). Covers both paths:
@@ -373,11 +389,11 @@ packages:
       # verbrennt ~5× Completion-Tokens. medium via chat_template_kwargs (der
       # dokumentierte Transport; top-level wird still ignoriert): 3/3 Sonden
       # vollständig (29–87 s). Model-probe: scripts/model_probe.py (agentos).
-      stepAssess: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}        # standard-path assessor
-      stepSynthesizeCriterion: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}     # standard-path synthesis (Key hieß stepSynthesis — Pin ging ins Leere, xhigh-Default; Vorfall 2026-11-10)
-      stepSynthesizeSetCoverage: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}    # Set-Abdeckungs-Gate-Synthese
-      stepFapArmAudit: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}   # FAP per-doc audit arm
-      stepFapSynthesis: {temperature: 0.2, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}  # FAP synthesis
+      stepAssess: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}        # standard-path assessor
+      stepSynthesizeCriterion: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}     # standard-path synthesis (Key hieß stepSynthesis — Pin ging ins Leere, xhigh-Default; Vorfall 2026-11-10)
+      stepSynthesizeSetCoverage: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}    # Set-Abdeckungs-Gate-Synthese
+      stepFapArmAudit: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}   # FAP per-doc audit arm
+      stepFapSynthesis: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}  # FAP synthesis
       # queryflow-Steps (2026-10-08, ex pi5-clients.yml — Issue clients-yml-
       # abschaltung: Task-Profile gehören in den Katalog, nicht ins Box-Overlay).
       # Dok-AUSWAHL ist Classify/Extract → nothink (schneller, stabilere JSON-
