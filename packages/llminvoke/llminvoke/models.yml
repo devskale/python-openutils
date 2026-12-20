@@ -356,6 +356,10 @@ packages:
       # System-One-Decision (llminvoke.decide): Rolle jedes Datums im Prüftext (Datums-Glossar) —
       # die Software vergleicht nur mit den Fakten des Laufs (agentos auditflow/datumsrollen.py).
       datumsrolle: {rolle: entscheidung}
+      # System-One-Decision: Betrifft der Prüfauftrag ein Nachschlagewerk (Bedingung „wann lesen“)? (agentos.auditflow.nachschlagen)
+      nachschlag_passt: {rolle: entscheidung}
+      # System-One-Decision: Was sagt ein Herkunftsvermerk im Sammeldokument (Eigenangabe / Registerimport)? (agentos.auditflow.dokumentindex)
+      herkunftsvermerk: {rolle: entscheidung}
       # System-One-Decision: Wer wird im Prüftext als Unterzeichner genannt — bekannter Signaturfund,
       # Rolle, Zertifikatsbezeichnung oder ein anderer (agentos auditflow/unterzeichner.py).
       unterzeichner: {rolle: entscheidung}
