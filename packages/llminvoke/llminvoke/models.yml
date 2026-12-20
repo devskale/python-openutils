@@ -98,9 +98,13 @@ models:
     # vLLM „Reasoning Outputs“: die DeepSeek-Familie schaltet über `thinking` im Template.
     thinking_knobs: {switch: thinking, efforts: [low, high, max]}
     # Sampling: mit Denken ignoriert DeepSeek temperature/top_p (API-Doku Thinking Mode) — kein Profil; ohne Denken
-    # empfiehlt die Modellkarte V4 1.0 / 1.0.
+    # empfiehlt die Modellkarte V4 1.0 / 1.0. Die Stile „praezise“ und „kreativ“ sind gemessen, nicht vom Hersteller
+    # (fakerdocs, 2026-12-20, je 2 Bieter mit 19 Dokumenten bei 0.2–1.4): 0.3 hält sich eng an die Vorgaben, 1.1
+    # schreibt die Bieter klar verschieden bei intakter Sprache; ab 1.4 Denglisch, Abschweifen, Timeouts.
     sampling:
       ohne_denken: {temperature: 1.0, top_p: 1.0}
+      ohne_denken_praezise: {temperature: 0.3, top_p: 1.0}
+      ohne_denken_kreativ: {temperature: 1.1, top_p: 1.0}
   hab@qwen3.6-35b:
     context_window: 131072
     max_output_tokens: 32768
@@ -268,11 +272,17 @@ packages:
   fakerdocs:
     # Testdokumente aus Kriterien (fakerdocs.kriterien, 2026-12-11, Owner: „use tu@deepseek“,
     # „temp 0.7, maxtokens 32k“). Erfundene Inhalte — kein DSGVO-Zwang nötig, tu/hab sind es ohnehin.
+    # Sampling (2026-12-20): keine Temperatur hier — die Modellkarte hat Vorrang, die 0.7 kam nie an. Der Modus
+    # (`--modus`) wählt die Aufgabe, die Aufgabe nennt nur ihre Absicht (stil), die Karte die Zahlen je Modell;
+    # Standard = die Empfehlung des Herstellers.
     model: tu@deepseek-v4-vision-exp-284b
     backups: [hab@qwen3.6-35b]
     max_tokens: 32000
-    temperature: 0.7
     thinking: off
+    tasks:
+      minimal: {stil: praezise}
+      standard: {}
+      kreativ: {stil: kreativ}
 
   md2blank:
     # (2026-10-09) war DOPPELT in dieser Datei — YAML last-wins hatte die

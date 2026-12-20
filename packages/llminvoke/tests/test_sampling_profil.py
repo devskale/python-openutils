@@ -130,3 +130,33 @@ def test_keine_aufgabe_setzt_eine_zahl_unter_dem_hersteller():
 def test_gate_faengt_die_historische_verstossform():
     alt = {"packages": {"agentos": {"tasks": {"stepPasRoute": {"temperature": 0}}}}}
     assert [t for _, t in _temperaturen(alt)] == [0]
+
+
+def _stile(knoten, pfad=""):
+    """Jeder ``stil``, den eine Ebene des Katalogs nennt (default, Paket, Aufgabe), mit seinem Pfad."""
+    if isinstance(knoten, dict):
+        for k, v in knoten.items():
+            if k == "stil" and isinstance(v, str):
+                yield pfad, v
+            elif k != "models":
+                yield from _stile(v, f"{pfad}/{k}")
+
+
+def _profil_stile(registry) -> set[str]:
+    return {m.group(2)[1:] for karte in (registry.get("models") or {}).values()
+            for profil in (karte.get("sampling") or {}) if (m := _PROFIL.match(profil)) and m.group(2)}
+
+
+def test_jeder_stil_einer_aufgabe_hat_ein_profil_auf_einer_karte():
+    """Ein Stil ohne Profil auf irgendeiner Karte fällt still auf das allgemeine Profil zurück — ein Tippfehler
+    (`kreatv`) oder ein vergessenes Profil wirkt dann nie, und niemand merkt es."""
+    reg = config._load_registry()
+    bekannt = _profil_stile(reg)
+    ohne = [(p, s) for p, s in _stile(reg) if s not in bekannt]
+    assert not ohne, ohne
+
+
+def test_stil_gate_faengt_einen_stil_ohne_profil():
+    reg = {"models": {"x@m": {"sampling": {"ohne_denken_praezise": {"temperature": 0.3}}}},
+           "packages": {"p": {"tasks": {"a": {"stil": "praezise"}, "b": {"stil": "kreatv"}}}}}
+    assert [s for _, s in _stile(reg) if s not in _profil_stile(reg)] == ["kreatv"]
