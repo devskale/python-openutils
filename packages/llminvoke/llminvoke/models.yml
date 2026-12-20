@@ -377,6 +377,9 @@ packages:
       # 2026-12-18 (Owner): bleibt bei der Rolle, hab@d1-2B zuerst, tu@d1-3b Ersatz. Messbatterie agentos/tests/batterien/preiseintraege.yml:
       # hab@d1-2B 28/49 mit einer Fehldeutung über der Schwelle („Preis in Stichsäge enthalten“ → preis_offen), tu@d1-3b 40/49 ohne.
       preiseintrag: {rolle: entscheidung}
+      # System-One-Decision: Meldet ein Abgleich wichtiger Angaben eine Abweichung (Firma gegen Bieter, Person, Aussteller),
+      # bestätigt oder verwirft das Modell sie — Anrede, Anschrift, Schreibweise ändern nichts (agentos auditflow/abgleich.py, Owner 2026-12-20).
+      abgleich: {rolle: entscheidung}
       stepRetrieve: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       precheck: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
