@@ -313,12 +313,14 @@ packages:
     max_tokens: 16384
     stil: praezise  # constrained Klassifikation (2026-11-20: 0.7 sampelte selbstwidersprüchlich)
     tasks:
-      unterschriften: {stil: praezise, thinking: off}  # wer muss was unterschreiben, einmal je Kriterium
-      schwellenwerte: {stil: praezise, thinking: off}  # welche Grenzwerte gelten, einmal je Kriterium
-      pruefebene: {stil: praezise, thinking: off}  # am Angebot oder erst im Vergleich entscheidbar, einmal je Kriterium
+      # Alle Lesungen am Kriterium auf „gross“ (Owner 2026-12-21): Qwen 3.6 las 22 von 30 Unterschrifts-Proben richtig,
+      # DeepSeek 30 von 30, Qwen 3.8 in zwei Schritten 30 von 30.
+      unterschriften: {rolle: gross, stil: praezise, thinking: off}  # wer muss was unterschreiben, einmal je Kriterium
+      schwellenwerte: {rolle: gross, stil: praezise, thinking: off}  # welche Grenzwerte gelten, einmal je Kriterium
+      pruefebene: {rolle: gross, stil: praezise, thinking: off}  # am Angebot oder erst im Vergleich entscheidbar, einmal je Kriterium
       # Gegencheck der gelesenen Einträge gegen die Seiten der Ausschreibung (strukt2meta/gegencheck.py, Owner 2026-12-21):
       # das Textmodell urteilt und nennt die Stelle, das Entscheidungsmodell gibt seine Sicherheit dazu.
-      gegencheck: {stil: praezise, thinking: off}
+      gegencheck: {rolle: gross, stil: praezise, thinking: off}
       gegencheck_stimme: {rolle: entscheidung}
       kriterien:
         # 2026-10-30 (User): GLM 5.3 744B als Grossmodell für den AAB-Review
