@@ -651,7 +651,8 @@ SAMPLING_FELDER = ("temperature", "top_p", "top_k", "min_p", "presence_penalty",
 def denk_modus(ref: ModelRef, thinking: str | None, request_kwargs: dict | None) -> str:
     """Denkt dieses Glied bei dieser Anfrage? Die Absicht (``thinking``) oder der Schalter in den request_kwargs
     entscheidet; ein Modell ohne Ausschalter (``thinking_knobs.switch: null``, GLM) denkt auch bei „aus“ auf der
-    niedrigsten Stufe. Ohne Absicht denkt, wer es kann (``supports_thinking``) — der Server-Standard."""
+    niedrigsten Stufe. Ohne Absicht gilt der Server-Standard: ``thinking_default`` der Karte, sonst denkt, wer es
+    kann (``supports_thinking``)."""
     kw = request_kwargs or {}
     ctk = kw.get("chat_template_kwargs") or {}
     aus = thinking in ("off", "none") or ctk.get("enable_thinking") is False or ctk.get("thinking") is False
@@ -661,6 +662,8 @@ def denk_modus(ref: ModelRef, thinking: str | None, request_kwargs: dict | None)
     if thinking is not None or ctk.get("enable_thinking") is True:
         return DENKEN
     karte = (_load_registry().get("models") or {}).get(str(ref)) or {}
+    if normalize_thinking(karte.get("thinking_default")) in ("off", "none"):
+        return OHNE_DENKEN
     return DENKEN if karte.get("supports_thinking") else OHNE_DENKEN
 
 

@@ -93,6 +93,9 @@ die Stufen, die es kennt). Unbekannte Stufen werden auf die nächsthöhere bekan
 nie still auf `max`. Modelle ohne Eintrag behalten das bisherige Mapping
 (`off` → `enable_thinking: false`, Stufe → `reasoning_effort`).
 
+Nennt eine Aufgabe keine Absicht, gilt der Standard des Servers. Denkt ein Modell dann nicht, obwohl es
+kann, steht `thinking_default: off` auf seiner Karte: Danach richtet sich das Sampling-Profil.
+
 | Modell | `thinking_knobs` | `thinking: off` sendet | Gemessen 2026-12-03 (TU-Gateway) |
 |---|---|---|---|
 | `tu@qwen-3.8-27b` | `{switch: enable_thinking, efforts: [low, medium, xhigh]}` | `enable_thinking: false` | aus |

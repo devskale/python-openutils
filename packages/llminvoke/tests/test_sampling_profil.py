@@ -59,6 +59,16 @@ def test_denk_modus(karten):
     assert config.denk_modus(M, None, {}) == OHNE_DENKEN
 
 
+def test_ohne_absicht_gilt_der_server_standard_der_karte(monkeypatch):
+    """Qwen 4 (2026-12-22): kann denken, tut es ohne Angabe aber nicht — sonst liefe es mit dem Denk-Profil."""
+    karte = {**KARTEN["models"]["hab@q"], "thinking_default": False}  # YAML liest „off“ als False
+    monkeypatch.setattr(config, "_load_registry", lambda: {"models": {"hab@q": karte}})
+    assert config.denk_modus(Q, None, {}) == OHNE_DENKEN
+    assert config.denk_modus(Q, "medium", {}) == DENKEN
+    assert config.denk_modus(Q, None, {"chat_template_kwargs": {"enable_thinking": True}}) == DENKEN
+    assert llminvoke._glied_sampling(Q, _cfg(), {})[0] == 0.7
+
+
 def test_glied_bekommt_das_profil_seiner_karte(karten):
     t, kw = llminvoke._glied_sampling(Q, _cfg(), AUS)
     assert t == 0.7 and kw["extra_body"] == {"top_p": 0.8, "presence_penalty": 1.5} and kw["chat_template_kwargs"]

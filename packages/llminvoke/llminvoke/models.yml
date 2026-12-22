@@ -113,6 +113,8 @@ models:
     # medium` roh ergibt 400, ebenso eine Stufe ohne `enable_thinking: true` (Server-Standard ist aus). Aufgaben nennen
     # darum die Absicht (`thinking: medium`), die Tabelle hier macht daraus high.
     thinking_knobs: {switch: enable_thinking, efforts: [low, high, xhigh]}
+    # Ohne Denk-Angabe denkt der Server nicht (anders als Qwen 3.6) — danach richtet sich das Sampling-Profil.
+    thinking_default: off
     # Sampling: Empfehlung des Herstellers je Denk-Modus (Modellkarte Qwen/Qwen4-35B-A3B, 2026-12-22).
     sampling:
       denken: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0}
