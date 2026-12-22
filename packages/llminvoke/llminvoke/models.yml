@@ -105,6 +105,19 @@ models:
       ohne_denken: {temperature: 1.0, top_p: 1.0}
       ohne_denken_praezise: {temperature: 0.3, top_p: 1.0}
       ohne_denken_kreativ: {temperature: 1.1, top_p: 1.0}
+  hab@qwen4-35b:
+    context_window: 262144
+    max_output_tokens: 32768
+    supports_thinking: true
+    # Denken (gemessen 2026-12-22 am vLLM der dgx): das Template kennt low/high/xhigh, KEIN medium — `reasoning_effort:
+    # medium` roh ergibt 400, ebenso eine Stufe ohne `enable_thinking: true` (Server-Standard ist aus). Aufgaben nennen
+    # darum die Absicht (`thinking: medium`), die Tabelle hier macht daraus high.
+    thinking_knobs: {switch: enable_thinking, efforts: [low, high, xhigh]}
+    # Sampling: Empfehlung des Herstellers je Denk-Modus (Modellkarte Qwen/Qwen4-35B-A3B, 2026-12-22).
+    sampling:
+      denken: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0}
+      ohne_denken: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5}
+    description: "Qwen 4 35B A3B auf DGX lokal (vLLM NVFP4, Container qwen4-35b) via uniinfer-Proxy hab — seit 2026-12-22 (Owner) anstelle von hab@qwen3.6-35b, das nicht mehr läuft (Container gestoppt, Rückweg)."
   hab@qwen3.6-35b:
     context_window: 131072
     max_output_tokens: 32768
@@ -186,11 +199,12 @@ rollen:
   # DGX ttfb 0,5-0,7 s / ~340 chars/s vs. Aqueduct ttfb 20-31 s. 2026-12-18 (Owner): „hab@qwen36
   # ist zu bevorzugen, weil wir hier schneller arbeiten können“; tu@qwen-3.8-27b ist besser,
   # aber restriktiver bei den Tokens — darum Ersatz.
-  text: [hab@qwen3.6-35b, tu@qwen-3.8-27b]
+  # 2026-12-22 (Owner): hab@qwen4-35b statt hab@qwen3.6-35b, auch bei bild, klein und fakerdocs.
+  text: [hab@qwen4-35b, tu@qwen-3.8-27b]
   # Seitenbilder lesen (pdf2md VLM: polish, nail-auto-rescue, signatures). User 2026-10-30: Qwen3.6-35B.
-  bild: [hab@qwen3.6-35b, tu@qwen-3.8-27b]
+  bild: [hab@qwen4-35b, tu@qwen-3.8-27b]
   # Kleine Text-Aufgaben, TU zuerst — entlastet hab (md2blank fnamer/sammeln; 2026-11-26, 2026-12-03).
-  klein: [tu@qwen-3.8-27b, hab@qwen3.6-35b]
+  klein: [tu@qwen-3.8-27b, hab@qwen4-35b]
   # Großmodell für offene Dokumente (AAB-Analyse, Kriterien). 2026-10-30 (User): GLM 5.3 744B;
   # 2026-12-03 (Owner): „AAB-Aufgaben laufen auf tu@glm-5.3 … und Backup DeepSeek z. B.“ — DeepSeek
   # (Ganzes Dokument 24/24 der Referenz), Qwen 3.8 als schnelles drittes Glied. Denken je Glied
@@ -277,7 +291,7 @@ packages:
     # (`--modus`) wählt die Aufgabe, die Aufgabe nennt nur ihre Absicht (stil), die Karte die Zahlen je Modell;
     # Standard = die Empfehlung des Herstellers.
     model: tu@deepseek-v4-vision-exp-284b
-    backups: [hab@qwen3.6-35b]
+    backups: [hab@qwen4-35b]
     max_tokens: 32000
     thinking: off
     tasks:
@@ -387,7 +401,7 @@ packages:
       # System-One-Decision: Meldet ein Abgleich wichtiger Angaben eine Abweichung (Firma gegen Bieter, Person, Aussteller),
       # bestätigt oder verwirft das Modell sie — Anrede, Anschrift, Schreibweise ändern nichts (agentos auditflow/abgleich.py, Owner 2026-12-20).
       abgleich: {rolle: entscheidung}
-      stepRetrieve: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepRetrieve: {stil: praezise, thinking: off}  # Absicht: das Box-Overlay stellt auf medium
       precheck: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       stepDateExtract: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
       # AAB-Anforderungs-Extraktion (FAP gather) — 2026-10-30 (User): GLM 5.3
@@ -413,11 +427,12 @@ packages:
       # verbrennt ~5× Completion-Tokens. medium via chat_template_kwargs (der
       # dokumentierte Transport; top-level wird still ignoriert): 3/3 Sonden
       # vollständig (29–87 s). Model-probe: scripts/model_probe.py (agentos).
-      stepAssess: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}        # standard-path assessor
-      stepSynthesizeCriterion: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}     # standard-path synthesis (Key hieß stepSynthesis — Pin ging ins Leere, xhigh-Default; Vorfall 2026-11-10)
-      stepSynthesizeSetCoverage: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}    # Set-Abdeckungs-Gate-Synthese
-      stepFapArmAudit: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}   # FAP per-doc audit arm
-      stepFapSynthesis: {stil: praezise, request_kwargs: {chat_template_kwargs: {reasoning_effort: medium}}}  # FAP synthesis
+      # 2026-12-22: Absicht statt roher Stufe — hab@qwen4-35b kennt kein medium (400); thinking_knobs übersetzt je Glied.
+      stepAssess: {stil: praezise, thinking: medium}        # standard-path assessor
+      stepSynthesizeCriterion: {stil: praezise, thinking: medium}     # standard-path synthesis (Key hieß stepSynthesis — Pin ging ins Leere, xhigh-Default; Vorfall 2026-11-10)
+      stepSynthesizeSetCoverage: {stil: praezise, thinking: medium}    # Set-Abdeckungs-Gate-Synthese
+      stepFapArmAudit: {stil: praezise, thinking: medium}   # FAP per-doc audit arm
+      stepFapSynthesis: {stil: praezise, thinking: medium}  # FAP synthesis
       # queryflow-Steps (2026-10-08, ex pi5-clients.yml — Issue clients-yml-
       # abschaltung: Task-Profile gehören in den Katalog, nicht ins Box-Overlay).
       # Dok-AUSWAHL ist Classify/Extract → nothink (schneller, stabilere JSON-
