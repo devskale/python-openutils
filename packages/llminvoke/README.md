@@ -148,6 +148,19 @@ empty response                    → treated as failure → backup
 
 429 means "slow down" — retry with delay (lowers rate), not "switch models".
 
+### Ausfall des Dienstes: warten statt Lücken
+
+Antwortet kein Modell der Kette, ist das ein `KiAusfall`, nie ein Ergebnis. Der Typ erbt von `BaseException`, damit kein
+`except Exception` unterwegs eine Ersatzantwort daraus baut (`llminvoke.ausfall`).
+
+- `ausfall_grenze()` / `mit_grenze(strom)`: um den Aufruf; Dienstfehler werden `KiAusfall`, Programmfehler bleiben.
+- `mit_ausdauer(aufruf, cfg, melden=…)`: für Hintergrundläufe. Sitzt den Ausfall aus (`default.outage.wait` in
+  `models.yml`); solange die Box die ganze Kette sperrt, geht keine Anfrage hinaus, die Probe gibt sie wieder frei.
+- `iter_llm_events(vollstaendig=True)`: ein toter oder abgerissener Strom wirft, statt still zu enden.
+
+Wo ein Lauf anhält und wovon er fortsetzt, entscheidet der Aufrufer. Eine schlechte Antwort (`RepetitionLoop`, falsches
+Format) ist kein Ausfall.
+
 ### Decision-Takt (`decide` only)
 
 Decisions are fast (~0.2 s), so batch parallelism outruns the shared gateway

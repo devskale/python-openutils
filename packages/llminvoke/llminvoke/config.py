@@ -138,6 +138,8 @@ class OutagePolicy:
     """Wann und wie lange ein ausgefallenes Modell übersprungen wird (``default.outage`` in models.yml)."""
     after: int = 2                                           # Ausfälle in Folge, ab denen die ganze Box es überspringt
     pauses: tuple[float, ...] = (300.0, 900.0, 1800.0)       # s — je weiterer Ausfall nach Pausenende; letzter Wert = Deckel
+    wait_max: float = 600.0                                  # s — so lange sitzt ein Hintergrundlauf einen Ausfall aus (ausfall.mit_ausdauer)
+    wait_step: float = 20.0                                  # s — erste Pause (dann doppelt) und Takt, in dem er die Sperre liest
 
 
 @dataclass(frozen=True)
@@ -444,12 +446,17 @@ def _parse_outage(raw: Any) -> OutagePolicy:
     if raw is None:
         return OutagePolicy()
     try:
+        wait = raw.get("wait") or {}
         policy = OutagePolicy(after=int(raw.get("after", OutagePolicy.after)),
-                              pauses=tuple(float(p) for p in raw.get("pauses", OutagePolicy.pauses)))
+                              pauses=tuple(float(p) for p in raw.get("pauses", OutagePolicy.pauses)),
+                              wait_max=float(wait.get("max", OutagePolicy.wait_max)),
+                              wait_step=float(wait.get("step", OutagePolicy.wait_step)))
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError(f"models.yml: default.outage unlesbar: {exc}") from exc
     if policy.after < 1 or not policy.pauses or min(policy.pauses) <= 0:
         raise ValueError("models.yml: default.outage — after ≥ 1, pauses nicht leer und jede > 0")
+    if policy.wait_max < 0 or policy.wait_step <= 0:
+        raise ValueError("models.yml: default.outage.wait — max ≥ 0, step > 0")
     return policy
 
 

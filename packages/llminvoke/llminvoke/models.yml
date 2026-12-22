@@ -216,6 +216,7 @@ default:
   outage:                      # Ausgefallenes Modell (Server-Fehler, Timeout, Netz) vorübergehend überspringen, wenn die Kette Ersatz hat
     after: 2                   # Ausfälle in Folge, ab denen die ganze Box es überspringt (der Prozess selbst ab dem ersten)
     pauses: [300, 900, 1800]   # s — je weiterer Ausfall nach Pausenende die nächste Stufe, letzter Wert = Deckel; Erfolg hebt auf
+    wait: {max: 600, step: 20}  # s — Hintergrundläufe (ausfall.mit_ausdauer) sitzen einen Ausfall so lange aus; step: erste Pause und Lesetakt der Sperre. Deutlich unter der Schrittgrenze des Workers (timeout_je_schritt) halten
   probe:                       # Aktive Offline-Probe (llminvoke.probe, ADR 0024): Timer je Box prüft jedes Modell der Rollen und Pins
     timeout: 20                # s je Modell — schweigt es länger, gilt es als ausgefallen und die Box überspringt es sofort
     chat: "Antworte nur mit OK."

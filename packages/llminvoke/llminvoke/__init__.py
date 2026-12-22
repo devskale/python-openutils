@@ -27,7 +27,7 @@ import time
 from dataclasses import replace
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
-from typing import Iterator
+from typing import Iterable, Iterator
 
 from credgoo import get_api_key
 from uniinfer import (
@@ -64,6 +64,7 @@ from llminvoke.config import (
     thinking_kwargs,
     thinking_knobs_for,
 )
+from llminvoke.ausfall import KiAusfall, als_ausfall, ausfall_grenze, mit_ausdauer, mit_grenze
 from llminvoke.turns import TurnBudget, TurnLimit, TurnLoop
 
 # Single Source: pyproject ist die einzige Versionsquelle — hier nur lesen
@@ -84,6 +85,12 @@ __all__ = [
     # fo-t7: empty-chain failure signal
     "LLMChainExhausted",
     "RepetitionLoop",
+    # Ausfall des Dienstes: ein Typ für alle Pakete, Warten statt Lücken
+    "KiAusfall",
+    "als_ausfall",
+    "ausfall_grenze",
+    "mit_ausdauer",
+    "mit_grenze",
     # Schrittbudget der Agenten
     "TurnBudget",
     "TurnLimit",
@@ -572,11 +579,13 @@ def _try_model(
     package: str | None,
     client: str | None,
     ersatz_folgt: bool = False,
+    arten: list[str] | None = None,
 ) -> tuple[str | None, object | None]:
     """Try one model with retry/backoff.
 
     ersatz_folgt: es gibt ein weiteres Glied — ein Ausfall (Server-Fehler/Timeout/Netz) wechselt
     dann sofort dorthin, statt dasselbe tote Modell zu wiederholen.
+    arten: nimmt die Fehlerart eines gescheiterten Glieds auf.
  Returns (text, response) on success,
     (None, None) on failure.
 
@@ -630,6 +639,8 @@ def _try_model(
             time.sleep(cfg.retry.delay_for(attempt + 1, ra))
 
     vermerk = _merke_ausfall(ref, classify_error(err))
+    if arten is not None:
+        arten.append(classify_error(err))
     emit_alarm(
         alarm_stufe(ersatz_folgt), ref.provider, ref.model,
         classify_error(err), str(err) + vermerk,
@@ -644,7 +655,14 @@ class LLMChainExhausted(RuntimeError):
     Raised by ``call_llm(raise_on_empty=True)`` so a CLI can turn a silent ``""``
     into a loud Failure (fo-t7, ADR 0007 Failure plane) — distinct from the
     Defect plane: this lowers ``job.success`` + emits a ROBOTNI error.
+
+    ``dauerhaft``: jedes Glied scheiterte an Anfrage oder Zugang (``PERMANENT_ERRORS``) — Warten hilft nicht.
     """
+
+    def __init__(self, meldung: str = "", *, arten: Iterable[str] = ()) -> None:
+        super().__init__(meldung)
+        self.arten = tuple(arten)  # Fehlerart je gescheitertem Glied (classify_error)
+        self.dauerhaft = bool(self.arten) and all(a in PERMANENT_ERRORS for a in self.arten)
 
 
 class DecisionWaitTooLong(RuntimeError):
@@ -711,15 +729,15 @@ def call_llm(
     pkg = package or _package_from_env()
     cli = client or os.environ.get("KONTEXT_CLIENT", "").strip() or None
 
-    kette = _kette(cfg)
+    kette, arten = _kette(cfg), []
     for ref in kette:
         text, _response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli,
-                                ersatz_folgt=ref is not kette[-1])
+                                ersatz_folgt=ref is not kette[-1], arten=arten)
         if text is not None:
             return text
     if raise_on_empty:
         raise LLMChainExhausted(
-            f"LLM chain exhausted ({len(cfg.chain)} model(s)) — all returned empty/failed"
+            f"LLM chain exhausted ({len(cfg.chain)} model(s)) — all returned empty/failed", arten=arten
         )
     return ""  # entire chain exhausted
 
@@ -1478,6 +1496,7 @@ def _stream_chain(
     replay: bool,
     package: str | None,
     client: str | None,
+    vollstaendig: bool = False,
 ):
     """THE streaming core: one chain walk for every streaming front.
 
@@ -1487,6 +1506,9 @@ def _stream_chain(
     unless ``replay``: then each member's events are buffered and only a member
     that ran clean is yielded; a member stalling mid-stream is discarded and the
     next one starts over. Raises ``LLMChainExhausted`` if every member failed.
+
+    vollstaendig: events flow live as without ``replay``, but a stream that never started or broke
+    off ends with ``LLMChainExhausted`` instead of silently — the caller never takes a partial answer for a whole one.
     """
     # task/profile request_kwargs (temperature-Profile, nothink-Flags,
     # chat_template_kwargs …) MIT den per-call kwargs tief mergen — an DIESER einen
@@ -1496,12 +1518,13 @@ def _stream_chain(
 
     before_first = 0
     mid_stream = 0
-    kette = _kette(cfg)
+    kette, arten = _kette(cfg), []
     for ref in kette:
         try:
             stream, first = _start_stream(ref, cfg, msgs, merged_kwargs)
         except Exception as exc:
             before_first += 1
+            arten.append(classify_error(exc))
             vermerk = _merke_ausfall(ref, classify_error(exc))
             emit_alarm(
                 alarm_stufe(ref is not kette[-1]), ref.provider, ref.model,
@@ -1517,6 +1540,8 @@ def _stream_chain(
         if not replay:
             # first token obtained — drain the rest, no backup (Q20)
             yield from events
+            if vollstaendig and not state["clean"]:
+                raise LLMChainExhausted(f"{ref}: stream interrupted after the first token", arten=["mid_stream"])
             return  # done — even if mid-stream errored, we don't backup
 
         # Gepuffert: erst wenn EIN Glied fehlerfrei durchgelaufen ist, fließt der Strom.
@@ -1525,16 +1550,17 @@ def _stream_chain(
             yield from parts
             return
         mid_stream += 1
+        arten.append("mid_stream")
         # Puffer verwerfen, nächstes Glied von vorn
 
-    if replay:
+    if replay or vollstaendig:
         if mid_stream and not before_first:
             reason = "stream interrupted after the first token on every model"
         elif before_first and not mid_stream:
             reason = "every model failed before the first token"
         else:
             reason = "every model failed (before first token or interrupted mid-stream)"
-        raise LLMChainExhausted(f"LLM chain exhausted ({len(cfg.chain)} model(s)) — {reason}")
+        raise LLMChainExhausted(f"LLM chain exhausted ({len(cfg.chain)} model(s)) — {reason}", arten=arten)
 
 
 def _stream_text(events, *, include_reasoning: bool):
@@ -1695,6 +1721,7 @@ def iter_llm_events(
     max_tokens: int | None = None,
     max_attempts: int | None = None,
     env_prefix: str | None = None,
+    vollstaendig: bool = False,
     **request_kwargs,
 ):
     """Streaming invocation yielding ``(kind, text)`` events — ``('reasoning', …)`` (the
@@ -1705,6 +1732,8 @@ def iter_llm_events(
     token flows, the stream runs to completion with no retry/backup (cannot un-stream).
     Use this (not ``stream_llm``) when you want every event — live **thinking**
     (e.g. a streaming audit/Begründung), usage, finish reason, tool calls.
+
+    ``vollstaendig=True``: a dead chain or a stream that breaks off raises ``LLMChainExhausted`` (default: ends silently).
     """
     cfg = _resolve_call_config(
         config=config, package=package, client=client, task=task,
@@ -1718,6 +1747,7 @@ def iter_llm_events(
         replay=False,
         package=package or _package_from_env(),
         client=client or os.environ.get("KONTEXT_CLIENT", "").strip() or None,
+        vollstaendig=vollstaendig,
     )
 
 
