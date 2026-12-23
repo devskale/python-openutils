@@ -98,9 +98,11 @@ class ModelInfo:
                 return "tts"
             if set(inp) <= {"audio"} and set(out) <= {"text"}:
                 return "stt"
+            if out == ["image"] and set(inp) <= {"text"}:
+                return "image"
 
         # Name-based — only high-confidence patterns
-        if "whisper" in mid:
+        if "whisper" in mid or "transcribe" in mid:
             return "stt"
         # Fleet audio (sttts-Stack, DGX): nemotron-3.5-asr-streaming-0.6b, …
         if "-asr" in mid or "asr-" in mid:
@@ -110,6 +112,10 @@ class ModelInfo:
         # supertonic-3 (Supertone TTS engine), qwen3-tts-customvoice, …
         if "supertonic" in mid or "-tts" in mid or "tts-" in mid:
             return "tts"
+        if "embedding" in mid or "-embed" in mid or "/embed" in mid:
+            return "embed"
+        if "qwen-image" in mid or "z-image" in mid:
+            return "image"
 
         return "chat"
 
