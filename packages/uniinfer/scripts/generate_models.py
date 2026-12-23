@@ -461,6 +461,9 @@ def merge_models_dev(
         if not m.get("name") and dev.get("name"):
             m["name"] = dev["name"]
 
+        if not m.get("description") and dev.get("description"):
+            m["description"] = dev["description"]
+
         if not m.get("context_window"):
             ctx = dev.get("limit", {}).get("context")
             if ctx and ctx > 0:
@@ -481,6 +484,8 @@ def merge_models_dev(
         for key in ("reasoning", "tool_call", "structured_output", "vision"):
             if dev.get(key) is not None:
                 dev_caps[key] = dev[key]
+        if isinstance(dev.get("reasoning_options"), list) and dev["reasoning_options"]:
+            dev_caps["reasoning_options"] = list(dev["reasoning_options"])
         if dev_caps:
             existing = m.get("capabilities") or {}
             merged = {**dev_caps, **existing}

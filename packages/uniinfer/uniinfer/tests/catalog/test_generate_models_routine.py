@@ -247,3 +247,37 @@ def test_refresh_custom_aliases_carries_over_addressing_aliases_of_non_listing_p
         counts = gm.refresh_custom_aliases()
     assert calls == ["ubu"] and counts == {"ubu": 1}
     assert "clef" in caplog.text and "carried over" in caplog.text and "refetch failed" not in caplog.text
+
+
+# ------------------------------------------------------------------ #
+# merge_models_dev: reasoning_options + description passthrough
+# ------------------------------------------------------------------ #
+def test_merge_models_dev_copies_description_and_reasoning_options():
+    models = [{"id": "m1"}, {"id": "m2", "description": "live", "capabilities": {"reasoning_options": ["low"]}}]
+    dev_provider = {
+        "models": {
+            "m1": {
+                "description": "from models.dev",
+                "reasoning": True,
+                "reasoning_options": ["low", "medium", "xhigh"],
+            },
+            "m2": {
+                "description": "should not override",
+                "reasoning_options": ["high"],
+            },
+        }
+    }
+    out = gm.merge_models_dev(models, dev_provider)
+    assert out[0]["description"] == "from models.dev"
+    assert out[0]["capabilities"]["reasoning"] is True
+    assert out[0]["capabilities"]["reasoning_options"] == ["low", "medium", "xhigh"]
+    assert out[1]["description"] == "live"
+    assert out[1]["capabilities"]["reasoning_options"] == ["low"]
+
+
+def test_merge_models_dev_omits_empty_reasoning_options():
+    models = [{"id": "m1"}]
+    dev_provider = {"models": {"m1": {"reasoning_options": []}}}
+    out = gm.merge_models_dev(models, dev_provider)
+    assert "reasoning_options" not in (out[0].get("capabilities") or {})
+
