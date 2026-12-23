@@ -39,6 +39,8 @@
     "community/kreggscode/jev-test-triage": "decision",
     "autotrust/JEV-27B-VL": "decision",
     "LiquidAI/d1-2B": "decision",
+    "d1-3b": "decision",
+    "qwen-image-2-1-turbo": "image",
     "phonon-40m-de": "tts",
     "phonon-31m-en": "tts"
   }

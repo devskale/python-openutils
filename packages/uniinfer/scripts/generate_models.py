@@ -728,8 +728,19 @@ def main():
             # Merge models.dev enrichment
             dev_pid = UNIINFER_TO_MODELS_DEV.get(provider_id)
             if dev_pid and dev_pid in models_dev:
-                models = merge_models_dev(models, models_dev[dev_pid])
+                models = merge_models_dev(
+                    models, models_dev[dev_pid], type_overrides=type_overrides
+                )
                 dev_providers_used.add(dev_pid)
+                # Re-run derive_type for models still at 'chat' now that
+                # models.dev may have supplied modalities.
+                for m in models:
+                    mid = m["id"]
+                    if mid not in type_overrides and m.get("type", "chat") == "chat":
+                        mi = ModelInfo(id=mid, modalities=m.get("modalities"))
+                        derived = mi.derive_type()
+                        if derived != "chat":
+                            m["type"] = derived
 
             # Probe Ollama embed models via /api/show for ctx + dims
             embed_ids = [m["id"] for m in models if m.get("type") == "embed"]

@@ -281,3 +281,10 @@ def test_merge_models_dev_omits_empty_reasoning_options():
     out = gm.merge_models_dev(models, dev_provider)
     assert "reasoning_options" not in (out[0].get("capabilities") or {})
 
+
+def test_merge_models_dev_uses_type_overrides_for_embed_dimensions():
+    models = [{"id": "e1", "type": "chat"}]
+    dev_provider = {"models": {"e1": {"limit": {"output": 1536}}}}
+    out = gm.merge_models_dev(models, dev_provider, type_overrides={"e1": "embed"})
+    assert out[0]["dimensions"] == 1536
+
