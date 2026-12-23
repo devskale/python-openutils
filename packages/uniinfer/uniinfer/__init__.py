@@ -16,7 +16,7 @@ from .factory import ProviderFactory
 from .embedding_factory import EmbeddingProviderFactory
 from .providers import (
     MistralProvider, AnthropicProvider, MiniMaxProvider, OpenAIProvider, OpenAITTSProvider,
-    OllamaProvider, OllamaEmbeddingProvider, OpenRouterProvider, ArliAIProvider,
+    OllamaProvider, OllamaEmbeddingProvider, OpenAICompatEmbeddingProvider, OpenRouterProvider, ArliAIProvider,
     InternLMProvider, StepFunProvider, SambanovaProvider,
     UpstageProvider, NGCProvider, CloudflareProvider, ChutesProvider, OpenCodeProvider, KiloProvider,
     PollinationsProvider, ZAIProvider, ZAICodeProvider, TUProvider, TUStagingProvider, TuAIEmbeddingProvider,
@@ -95,6 +95,7 @@ ProviderFactory.register_provider("tu-staging", TUStagingProvider)
 # Register embedding providers
 EmbeddingProviderFactory.register_provider("ollama", OllamaEmbeddingProvider)
 EmbeddingProviderFactory.register_provider("tu", TuAIEmbeddingProvider)
+EmbeddingProviderFactory.register_provider("openai-compat", OpenAICompatEmbeddingProvider)
 
 # Register optional providers if available
 if HAS_HUGGINGFACE:
@@ -159,6 +160,7 @@ __all__ = [
     'ZAICodeProvider',
     'OllamaProvider',
     'OllamaEmbeddingProvider',
+    'OpenAICompatEmbeddingProvider',
     'OpenRouterProvider',
     'ArliAIProvider',
     'InternLMProvider',

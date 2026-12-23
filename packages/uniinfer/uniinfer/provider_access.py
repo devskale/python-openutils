@@ -167,21 +167,17 @@ def get_embeddings(
     try:
         provider_name, model_name = parse_provider_model(provider_model_string)
 
+        # An alias dispatches to its underlying class; base_url comes from the overlay,
+        # or from the legacy extra_params of a built-in.
+        spec = resolve_instance(provider_name)
+        base_url = base_url or spec.base_url or PROVIDER_CONFIGS.get(spec.provider, {}).get(
+            "extra_params", {}
+        ).get("base_url")
         provider_kwargs: dict[str, Any] = {"api_key": provider_api_key}
         if base_url:
             provider_kwargs["base_url"] = base_url
-        else:
-            # Resolve base_url from the instance overlay (custom alias) or the
-            # legacy extra_params (built-in ollama/cloudflare) when the caller
-            # didn't pass one.
-            spec = resolve_instance(provider_name)
-            eff = spec.base_url or PROVIDER_CONFIGS.get(spec.provider, {}).get(
-                "extra_params", {}
-            ).get("base_url")
-            if eff:
-                provider_kwargs["base_url"] = eff
 
-        provider = EmbeddingProviderFactory.get_provider(provider_name, **provider_kwargs)
+        provider = EmbeddingProviderFactory.get_provider(spec.provider, **provider_kwargs)
         request = EmbeddingRequest(input=input_texts, model=model_name)
 
         logger.info(f"Requesting embeddings from {provider_name} ({model_name})")

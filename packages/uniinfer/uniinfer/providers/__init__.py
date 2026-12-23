@@ -8,6 +8,7 @@ from .openai import OpenAIProvider
 from .openai_tts import OpenAITTSProvider
 from .ollama import OllamaProvider
 from .ollama_embedding import OllamaEmbeddingProvider
+from .openai_compat_embedding import OpenAICompatEmbeddingProvider
 from .openrouter import OpenRouterProvider
 from .arli import ArliAIProvider
 from .internlm import InternLMProvider
@@ -72,6 +73,7 @@ __all__ = [
     'OpenAITTSProvider',
     'OllamaProvider',
     'OllamaEmbeddingProvider',
+    'OpenAICompatEmbeddingProvider',
     'OpenRouterProvider',
     'ArliAIProvider',
     'InternLMProvider',
