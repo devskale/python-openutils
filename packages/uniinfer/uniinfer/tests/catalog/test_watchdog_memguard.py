@@ -5,7 +5,6 @@
 """
 
 import asyncio
-import time
 import os
 import socket as _socket
 import tempfile
@@ -101,14 +100,16 @@ async def test_mem_guard_exits_when_stays_high(monkeypatch):
     monkeypatch.setenv("UNIINFER_MEM_GUARD_MB", "300")
     monkeypatch.setenv("UNIINFER_MEM_GUARD_INTERVAL_S", "0.01")
     exits = []
-    task = asyncio.create_task(memory_guard_task(
-        get_rss_mb=lambda: 400.0, exit_fn=lambda c: exits.append(c)))
-    # Deadline-poll statt fixem Schlaf: auf belasteten Boxen (Prod!) nehmen
-    # gc.collect + pool-clear länger als jede feste Wallclock-Budget —
-    # gefunden 2026-10-05 vom on-machine deploy-gate (amd rot, mac grün).
-    deadline = time.monotonic() + 5.0
-    while not exits and time.monotonic() < deadline:
-        await asyncio.sleep(0.02)
+    exited = asyncio.Event()
+
+    def exit_fn(code):
+        exits.append(code)
+        exited.set()
+
+    task = asyncio.create_task(memory_guard_task(get_rss_mb=lambda: 400.0, exit_fn=exit_fn))
+    # Auf das Ereignis warten, nicht auf eine Dauer: amd lagert während des Deploy-Gates aus, 0,2 s (2026-10-05) und
+    # 5 s (2026-12-23) reichten dort nicht. Die Grenze fängt nur einen echten Hänger.
+    await asyncio.wait_for(exited.wait(), timeout=120)
     task.cancel()
     assert exits == [75]  # controlled exit for clean restart
 
