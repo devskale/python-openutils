@@ -59,11 +59,12 @@ Deploy after pushing to `main` — the ONLY path, never a hand-rolled
 `git pull` + `uv sync` + `systemctl restart`:
 
 ```bash
-ssh amd 'cd code/python-openutils/packages/uniinfer && ./deploy.sh --all-extras'
+./deploy-remote.sh amd --all-extras   # on the dev machine
 ```
 
-`deploy.sh` = pull → frozen sync → **pytest gate** → restart; red tests abort
-and the service keeps running the previous code (contract guarded by the
+`deploy-remote.sh` runs the **full suite here** for the pushed commit, then `deploy.sh` on
+the box = pull → frozen sync → same commit? → import check → restart (amd is too small for
+the suite; without `--tested`, `deploy.sh` runs it on the box). A failure aborts and the service keeps running the previous code (contract guarded by the
 metarepo gate `uniinfer-deploy-gate.test`). Options: `./deploy.sh --help`.
 
 > Bare `./deploy.sh` / bare `uv sync` = lean base-only und strippt die

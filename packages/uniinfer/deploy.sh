@@ -14,6 +14,13 @@
 #                   anthropic  gemini  mistral  cohere  huggingface  groq  ai21
 #   --all-extras    base + every optional provider SDK (opt-in; the old default).
 #
+# Test gate:
+#   (no flag)       the full suite runs here, before the restart.
+#   --tested SHA    the suite already passed elsewhere for exactly this commit
+#                   (deploy-remote.sh does that): the box checks that it is on
+#                   SHA and that the proxy can be imported, then restarts.
+#                   amd has 951 MB; the suite took 20 min there (2026-12-23).
+#
 #   ⚠️ PRODUCTION (amd / uniinfer.skale.dev) MUST use `./deploy.sh --all-extras`.
 #   A bare deploy strips the optional SDKs from the venv and breaks those
 #   providers live. See AGENTS.md → Deploy.
@@ -21,41 +28,51 @@
 set -e
 
 export PATH="$HOME/.local/bin:$PATH"
-ROOT=/home/ubuntu/code/python-openutils
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UNIINFER="$ROOT/packages/uniinfer"
 EXTRAS_FLAGS=""
+TESTED=""
 
 usage() {
-    sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 }
 
-case "${1:-}" in
-    ""|--base|--no-extras)
-        EXTRAS_FLAGS=""
-        ;;
-    --all-extras)
-        EXTRAS_FLAGS="--all-extras"
-        ;;
-    --extras)
-        if [ -z "${2:-}" ]; then
-            echo "--extras needs a comma-separated list (e.g. --extras anthropic,groq)"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --base|--no-extras)
+            EXTRAS_FLAGS=""
+            ;;
+        --all-extras)
+            EXTRAS_FLAGS="--all-extras"
+            ;;
+        --extras)
+            if [ -z "${2:-}" ]; then
+                echo "--extras needs a comma-separated list (e.g. --extras anthropic,groq)"
+                exit 1
+            fi
+            IFS=',' read -ra _xs <<< "$2"
+            for _x in "${_xs[@]}"; do
+                [ -n "$_x" ] && EXTRAS_FLAGS="$EXTRAS_FLAGS --extra $_x"
+            done
+            [ -z "$EXTRAS_FLAGS" ] && { echo "--extras list was empty"; exit 1; }
+            shift
+            ;;
+        --tested)
+            [ -n "${2:-}" ] || { echo "--tested needs the commit the suite passed for"; exit 1; }
+            TESTED="$2"
+            shift
+            ;;
+        -h|--help)
+            usage
+            ;;
+        *)
+            echo "Unknown option: $1"
             exit 1
-        fi
-        IFS=',' read -ra _xs <<< "$2"
-        for _x in "${_xs[@]}"; do
-            [ -n "$_x" ] && EXTRAS_FLAGS="$EXTRAS_FLAGS --extra $_x"
-        done
-        [ -z "$EXTRAS_FLAGS" ] && { echo "--extras list was empty"; exit 1; }
-        ;;
-    -h|--help)
-        usage
-        ;;
-    *)
-        echo "Unknown option: $1"
-        usage
-        ;;
-esac
+            ;;
+    esac
+    shift
+done
 
 echo "Extras selection:${EXTRAS_FLAGS:- (base only — lean default)}"
 
@@ -79,14 +96,26 @@ if ! uv lock --check; then
 fi
 uv sync --frozen $EXTRAS_FLAGS
 
-# On-machine test gate: der Deploy ist der einzige Trichter, den JEDE
-# Proxy-Änderung passieren muss — hier sitzt der Guardrail (kein CI im Repo,
-# CI-Minuten sind Budget). Rot = Abbruch, Service läuft weiter auf altem Code.
-# Vertrag bewacht von scripts/lib/uniinfer-deploy-gate.test (Metarepo).
-echo "Running test gate (suite must be green before restart)..."
-if ! uv run pytest uniinfer/tests/ -q; then
-    echo "❌ Tests failed — deploy aborted, service keeps running the previous code."
-    exit 1
+# Test gate: der Deploy ist der einzige Trichter, den JEDE Proxy-Änderung
+# passieren muss (kein CI im Repo). Rot = Abbruch, Service läuft weiter auf
+# altem Code. Vertrag: scripts/lib/uniinfer-deploy-gate.test (Metarepo).
+if [ -n "$TESTED" ]; then
+    HEAD_SHA="$(git rev-parse HEAD)"
+    if [ "$HEAD_SHA" != "$TESTED" ]; then
+        echo "❌ Suite passed for $TESTED, but this checkout is on $HEAD_SHA — deploy aborted."
+        exit 1
+    fi
+    echo "Suite passed elsewhere for $TESTED; checking that the proxy starts here..."
+    if ! uv run --no-sync python -c "import uniinfer.proxy_app"; then
+        echo "❌ Proxy cannot be imported — deploy aborted, service keeps running the previous code."
+        exit 1
+    fi
+else
+    echo "Running test gate (suite must be green before restart)..."
+    if ! uv run pytest uniinfer/tests/ -q; then
+        echo "❌ Tests failed — deploy aborted, service keeps running the previous code."
+        exit 1
+    fi
 fi
 
 # Idempotent: allow the proxy user to trigger the models-refresh oneshot

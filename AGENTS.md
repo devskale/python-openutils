@@ -47,11 +47,11 @@ ssh amd 'sudo nginx -T | grep -B3 -A8 "server_name.*uniinfer"' # öffentlicher T
 Deploy einer uniinfer-Änderung:
 
 ```bash
-ssh amd 'cd code/python-openutils/packages/uniinfer && ./deploy.sh --all-extras'
+cd packages/uniinfer && ./deploy-remote.sh amd --all-extras   # auf der Dev-Maschine, nach commit + push
 # ⚠️ Immer --all-extras auf amd: bare ./deploy.sh strippt die optionalen Provider-SDKs
 #    (anthropic, gemini, mistral, …) aus der venv — diese Provider brechen dann live.
-# deploy.sh = pull → frozen sync → pytest-Gate → restart (einziger Weg; nie von Hand
-# `systemctl restart`). Schalter: ./deploy.sh --help
+# = Suite hier für den gepushten Commit → auf amd pull → frozen sync → Startprobe → restart
+# (einziger Weg; nie von Hand `systemctl restart`). amd ist für die Suite zu klein.
 ```
 
 Verwandte Units auf amd: `uniioai-proxy.service` (always-on) und die Timer unter `packages/uniinfer/deploy/` (Model-List-Refresh, Verify).
