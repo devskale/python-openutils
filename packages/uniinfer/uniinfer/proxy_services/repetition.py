@@ -21,6 +21,10 @@ Limits (env):
   a model explaining an empty list repeated three sentences (500 characters) up to the
   output limit; from 849 on a nearly empty scanned table gave a false alarm.
 * ``UNIINFER_REPETITION_MIN_REPEATS`` — repeats of that unit. Default 10.
+* ``UNIINFER_REPETITION_JSON_BLANKS`` — for answers under a JSON contract: raw
+  white space with a tab or line break in it. Default 300. Inside a JSON string
+  those are escaped, so a raw run only stands between fields and carries
+  nothing. At 22-32 characters/s the 4000 above took up to 198 s (2026-12-24).
 """
 from __future__ import annotations
 
@@ -77,7 +81,8 @@ def loop_payload(message: str) -> dict[str, Any]:
 class LoopWatch:
     """Follows the channels of one answer (content, thinking, each tool call)."""
 
-    def __init__(self) -> None:
+    def __init__(self, json_answer: bool = False) -> None:
+        self._json_blanks = _env_int("UNIINFER_REPETITION_JSON_BLANKS", 300) if json_answer else 0
         self.min_chars = _env_int("UNIINFER_REPETITION_MIN_CHARS", 4000)
         self.max_pattern = _env_int("UNIINFER_REPETITION_MAX_PATTERN", 800)
         self.min_repeats = max(2, _env_int("UNIINFER_REPETITION_MIN_REPEATS", 10))
@@ -94,7 +99,7 @@ class LoopWatch:
         looping = False
         if unchecked >= _CHECK_EVERY:
             unchecked = 0
-            looping = self._loops(tail)
+            looping = self._loops(tail) or (channel == "content" and self._blank_json(tail))
         self._tail[channel] = tail[-self._window:]
         self._unchecked[channel] = unchecked
         return looping
@@ -111,6 +116,10 @@ class LoopWatch:
                 found.append(self.feed(f"tool-{call.get('index', position)}", arguments))
         return any(found)
 
+    def _blank_json(self, text: str) -> bool:
+        blanks = text[len(text.rstrip()):]
+        return bool(self._json_blanks) and len(blanks) >= self._json_blanks and bool(blanks.strip(" "))
+
     def _loops(self, text: str) -> bool:
         for size in range(1, self.max_pattern + 1):
             span = max(size * self.min_repeats, self.min_chars)
@@ -121,12 +130,18 @@ class LoopWatch:
         return False
 
 
-def response_loops(response: Any) -> bool:
+def json_contract(extra: dict | None) -> bool:
+    """True when the request binds the answer to JSON (OpenAI ``response_format``)."""
+    kind = (extra or {}).get("response_format")
+    return isinstance(kind, dict) and str(kind.get("type") or "").startswith("json")
+
+
+def response_loops(response: Any, json_answer: bool = False) -> bool:
     """True when a complete (non-streaming) answer ends in an endless loop."""
     message = getattr(response, "message", None)
     if message is None:
         return False
-    return LoopWatch().feed_delta({
+    return LoopWatch(json_answer).feed_delta({
         "content": message.content,
         "thinking": getattr(response, "thinking", None),
         "tool_calls": message.tool_calls,

@@ -33,6 +33,7 @@ from uniinfer.proxy_services.repetition import (
     STOP,
     RepetitionLoopError,
     repetition_mode,
+    json_contract,
     response_loops,
 )
 from uniinfer.proxy_services.stream_guard import (
@@ -322,7 +323,7 @@ async def guarded_complete(
                     status_code=502,
                 )
             _loop_mode = repetition_mode(plan.loop_mode)
-            if _loop_mode != OFF and response_loops(full_content):
+            if _loop_mode != OFF and response_loops(full_content, json_contract(extra)):
                 report_loop(plan.provider_model)
                 if _loop_mode == STOP:
                     raise RepetitionLoopError(plan.provider_model)

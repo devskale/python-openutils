@@ -59,6 +59,24 @@ def test_long_regular_text_is_no_loop(text):
     assert not _loops(text, 40)
 
 
+@pytest.mark.parametrize("unit", ["\t", "\n", "\n  "])
+def test_json_answer_stops_early_in_blanks_between_fields(unit):
+    text = '{"zeile": "B1",' + unit * 400
+    watch = LoopWatch(json_answer=True)
+    assert any([watch.feed("content", c) for c in text])
+    assert not _loops(text, 1)
+
+
+@pytest.mark.parametrize("text", [
+    json.dumps({"zitat": "| " + " " * 1500 + " | x |"}),
+    json.dumps({"zitat": "a" + "\t" * 600 + "b"}),
+    json.dumps([{"zeile": n, "werte": [1, 2]} for n in range(200)], indent=8),
+], ids=["padded_quote", "escaped_tabs", "indented"])
+def test_regular_json_is_no_loop(text):
+    watch = LoopWatch(json_answer=True)
+    assert not any([watch.feed("content", c) for c in text])
+
+
 def test_mode_order_request_then_gateway_then_default(monkeypatch):
     monkeypatch.delenv("UNIINFER_REPETITION_MODE", raising=False)
     assert repetition_mode() == "stop"
@@ -170,6 +188,14 @@ def test_complete_answer_that_loops_is_never_a_200(gateway, alarms):
     with _ask(url, stream=False) as r:
         r.read()
         assert (r.status_code, r.json()["error"]["code"]) == (502, REPETITION_LOOP)
+    assert alarms == [REPETITION_LOOP]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_json_contract_of_the_request_reaches_the_guard(gateway, alarms, stream):
+    url = gateway(Upstream({"content": "\t" * 5}, chunks=120))
+    body = {"model": "openai@m", "messages": [{"role": "user", "content": "hi"}], "stream": stream, "response_format": {"type": "json_object"}}
+    assert REPETITION_LOOP in httpx.post(url, headers={"Authorization": "Bearer t"}, json=body, timeout=30).text
     assert alarms == [REPETITION_LOOP]
 
 

@@ -335,6 +335,9 @@ packages:
       unterschriften: {rolle: gross, stil: praezise, thinking: off}  # wer muss was unterschreiben, einmal je Kriterium
       schwellenwerte: {rolle: gross, stil: praezise, thinking: off}  # welche Grenzwerte gelten, einmal je Kriterium
       pruefebene: {rolle: gross, stil: praezise, thinking: off}  # am Angebot oder erst im Vergleich entscheidbar, einmal je Kriterium
+      # Welche Gesetzesstellen die Ausschreibung nennt: reines Abschreiben, darum nicht „gross“. Messung 2026-12-23 mit qwen4-35b:
+      # 48 Kriterien, alle 25 Stellen gefunden, jedes Zitat wörtlich, nichts erfunden; das Kontingent der TU bleibt frei.
+      gesetzesstellen: {rolle: text, stil: praezise, thinking: off}
       # Gegencheck der gelesenen Einträge gegen die Seiten der Ausschreibung (strukt2meta/gegencheck.py, Owner 2026-12-21):
       # das Textmodell urteilt und nennt die Stelle, das Entscheidungsmodell gibt seine Sicherheit dazu.
       gegencheck: {rolle: gross, stil: praezise, thinking: off}

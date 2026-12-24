@@ -70,6 +70,7 @@ from uniinfer.proxy_services.repetition import (
     REPETITION_LOOP,
     STOP,
     LoopWatch,
+    json_contract,
     loop_message,
     loop_payload,
     repetition_mode,
@@ -184,11 +185,11 @@ class _PassObserver:
 
     __slots__ = ("content_events", "saw_error", "looping", "_watch")
 
-    def __init__(self, watch_loops: bool = True) -> None:
+    def __init__(self, watch_loops: bool = True, json_answer: bool = False) -> None:
         self.content_events = 0
         self.saw_error = False
         self.looping = False
-        self._watch = LoopWatch() if watch_loops else None
+        self._watch = LoopWatch(json_answer) if watch_loops else None
 
     def observe(self, event: str) -> None:
         from uniinfer.sse import sse_events
@@ -278,7 +279,7 @@ async def astream_guarded(
 
     while True:
         _pass_t0 = time.monotonic()
-        observer = _PassObserver(watch_loops=loop_mode != OFF)
+        observer = _PassObserver(watch_loops=loop_mode != OFF, json_answer=json_contract(extra))
         # First event of the pass is HELD until a second event proves the pass
         # is alive. The relay's priming phase absorbs cancellation (its
         # ``except BaseException`` turns an aborted pull into an early welcome
