@@ -383,11 +383,11 @@ packages:
       # stil: praezise → deterministische Klassifikation/Extraktion. Die Zahlen liefert die Modellkarte
       # (``sampling``, Herstellerempfehlung je Denk-Modus, 2026-12-19); Temperatur 0 ist für Qwen kein Ziel —
       # Greedy führt dort in Endlosschleifen. Stabilität kommt aus Prompt und Katalog, nicht aus Greedy.
-      stepRoute: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepPasRoute: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepNeedsContext: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepHinweisErledigt: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}  # hat der Prüfer den Softwarehinweis freigegeben?
-      stepVorgabeWerte: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}  # welche Werte gelten nach der Vorgabe des Prüfers?
+      stepRoute: {stil: praezise, thinking: off}
+      stepPasRoute: {stil: praezise, thinking: off}
+      stepNeedsContext: {stil: praezise, thinking: off}
+      stepHinweisErledigt: {stil: praezise, thinking: off}  # hat der Prüfer den Softwarehinweis freigegeben?
+      stepVorgabeWerte: {stil: praezise, thinking: off}  # welche Werte gelten nach der Vorgabe des Prüfers?
       stepAbgabeFormalie: {stil: praezise}  # Abgabe-Formalie (entscheide-formalie, Owner 2026-12-07: LLM statt Regex)
       # System-One-Decision (llminvoke.decide): Rolle jedes Datums im Prüftext (Datums-Glossar) —
       # die Software vergleicht nur mit den Fakten des Laufs (agentos auditflow/datumsrollen.py).
@@ -407,21 +407,21 @@ packages:
       # bestätigt oder verwirft das Modell sie — Anrede, Anschrift, Schreibweise ändern nichts (agentos auditflow/abgleich.py, Owner 2026-12-20).
       abgleich: {rolle: entscheidung}
       stepRetrieve: {stil: praezise, thinking: off}  # Absicht: das Box-Overlay stellt auf medium
-      precheck: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
-      stepDateExtract: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      precheck: {stil: praezise, thinking: off}
+      stepDateExtract: {stil: praezise, thinking: off}
       # AAB-Anforderungs-Extraktion (FAP gather) — 2026-10-30 (User): GLM 5.3
       # 744B als Grossmodell für AAB-Reviews (offene Dokumente).
       # 2026-12-02: `enable_thinking: false` allein ignoriert TU-GLM (wie bei kriterien) → `reasoning_effort: low`.
       # 2026-12-03: auch das war falsch — die Kombination ließ GLM in 4 von 5 Aufrufen lang
       # denken (Messung am Gateway). Jetzt Absicht statt Schalter, siehe strukt2meta.kriterien.
       stepAabExtract: {stil: praezise, rolle: gross, thinking: off}  # AAB-Kette wie strukt2meta.kriterien (Owner 2026-12-03)
-      stepLoopFactsheet: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepLoopFactsheet: {stil: praezise, thinking: off}
       # Orchestrator per-doc assessment — nothink. The per-doc call is a
       # structured classification (does THIS doc cover the criterion?) not deep
       # reasoning; thinking-off is ~7× faster (15s→2s) and it runs once per doc
       # (5+ calls = the dominant cost). Thinking still ON for the final verdict:
       # stepSynthesizeCriterion (conclude) + stepAssess (legacy batch) below.
-      stepOrchestrateDoc: {stil: praezise, request_kwargs: {chat_template_kwargs: {enable_thinking: false}}}
+      stepOrchestrateDoc: {stil: praezise, thinking: off}
       # thinking-enabled steps (deep analysis) — judgment steps.
       # Urteilsschritte: stil: praezise (Modellkarte; Qwen mit Denken 0.6 statt 1.0).
       # Remaining variance on ambiguous verdicts is handled by worker-side

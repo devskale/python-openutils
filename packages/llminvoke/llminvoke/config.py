@@ -722,28 +722,14 @@ def thinking_kwargs(intent: str | None, knobs: dict[str, Any] | None) -> dict[st
 
 
 def catalog_thinking_violations(registry: dict[str, Any] | None = None) -> list[str]:
-    """Aufgaben mit von Hand gesetztem ``enable_thinking``, obwohl ihr Modell einen
-    anderen (oder keinen) Schalter trägt — die Verstoßform vom 2.12.2026: GLM +
-    ``enable_thinking: false`` ließ das Modell in 4 von 5 Aufrufen lang denken.
-    Aufgaben ohne Schalter-Wissen ihres Modells bleiben legitim (Legacy-Pfad)."""
+    """Aufgaben mit von Hand gesetztem ``enable_thinking``. Eine Aufgabe nennt nur die Absicht (``thinking: off``), den Schalter kennt die
+    Modellkarte. Von Hand gesetzt, dachte GLM trotz ``false`` in 4 von 5 Aufrufen lang (2026-12-02), und eine andere Absicht im Overlay der
+    Box schickte beide Schalter: Der Server lehnte ab, das Ersatzmodell antwortete (2026-12-29)."""
     registry = registry if registry is not None else _load_registry()
-    models = registry.get("models") or {}
-    funde: list[str] = []
-    for package, pkg in (registry.get("packages") or {}).items():
-        for task, profil in ((pkg or {}).get("tasks") or {}).items():
-            rolle = (registry.get("rollen") or {}).get(str(profil.get("rolle") or ""), [])
-            modell = str(profil.get("model") or (rolle[0] if rolle else ""))
-            knobs = (models.get(modell) or {}).get("thinking_knobs")
-            if not modell or not knobs or knobs.get("switch") == "enable_thinking":
-                continue  # Legacy-Pfad (kein Wissen) oder der Schalter passt
-            schalter = knobs.get("switch")
-            ctk = (profil.get("request_kwargs") or {}).get("chat_template_kwargs") or {}
-            if "enable_thinking" in ctk:
-                funde.append(
-                    f"{package}.{task}: {modell} schaltet über {schalter or 'nur die Stufe'}, "
-                    f"die Aufgabe schickt enable_thinking={ctk['enable_thinking']}"
-                )
-    return funde
+    return [f"{package}.{task}: enable_thinking={ctk['enable_thinking']} von Hand gesetzt, stattdessen thinking: nennen"
+            for package, pkg in (registry.get("packages") or {}).items()
+            for task, profil in ((pkg or {}).get("tasks") or {}).items()
+            if "enable_thinking" in (ctk := ((profil or {}).get("request_kwargs") or {}).get("chat_template_kwargs") or {})]
 
 
 def _chain(cfg: dict[str, Any], package: str | None, task: str | None) -> dict[str, Any]:

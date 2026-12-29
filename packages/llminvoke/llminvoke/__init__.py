@@ -1158,7 +1158,8 @@ def call_llm_with_usage(
         text, response = _try_model(ref, cfg, msgs, fail_fast, request_kwargs, package=pkg, client=cli,
                                 ersatz_folgt=ref is not kette[-1])
         if text is not None:
-            return text, _extract_usage(response)
+            usage = _extract_usage(response)
+            return text, {**usage, "modell": str(ref)} if usage else usage
     return "", None
 
 
@@ -1468,7 +1469,8 @@ def _member_events(
             if kind == "tool_calls_delta":
                 tc_frags.extend(payload)
                 continue
-            yield (kind, payload)
+            # Wer geantwortet hat: Sprang ein Ersatz ein, nannte das Protokoll weiter das erste Modell (2026-12-29).
+            yield (kind, {**payload, "modell": str(ref)} if kind == "usage" else payload)
 
     yield from _of_chunk(first)
     try:

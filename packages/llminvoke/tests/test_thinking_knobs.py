@@ -98,7 +98,7 @@ def test_katalog_traegt_die_gemessenen_schalter():
 
 
 def test_katalog_ohne_verstoss_enable_thinking_an_fremden_schalter():
-    """Gate: keine Aufgabe schickt `enable_thinking` an ein Modell mit anderem Schalter."""
+    """Gate: keine Aufgabe setzt `enable_thinking` von Hand, jede nennt nur ihre Absicht."""
     assert config.catalog_thinking_violations() == []
 
 
@@ -108,12 +108,12 @@ def test_gate_faengt_die_historische_verstossform():
     reg["packages"]["strukt2meta"]["tasks"]["kriterien"]["request_kwargs"] = {
         "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}}
     funde = config.catalog_thinking_violations(reg)
-    assert len(funde) == 1 and funde[0].startswith("strukt2meta.kriterien: tu@glm-5.3-744b-experimental")
-    # die übrigen Aufgaben (Qwen ohne Schalter-Wissen, Schalter passt) bleiben legitim
+    assert len(funde) == 1 and funde[0].startswith("strukt2meta.kriterien: ")
+    # auch dort, wo der Schalter zum Modell passt: Ein Overlay mit anderer Absicht schickte sonst beide (2026-12-29)
     reg2 = copy.deepcopy(config._load_registry())
     reg2["packages"]["agentos"]["tasks"]["stepRoute"]["model"] = "tu@qwen-3.6-35b"
     reg2["packages"]["agentos"]["tasks"]["stepRoute"]["request_kwargs"] = {"chat_template_kwargs": {"enable_thinking": False}}
-    assert config.catalog_thinking_violations(reg2) == []
+    assert [f.split(":")[0] for f in config.catalog_thinking_violations(reg2)] == ["agentos.stepRoute"]
 
 
 def test_thinking_knobs_fuer_unbekanntes_modell_ist_none():

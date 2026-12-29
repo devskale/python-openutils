@@ -111,7 +111,7 @@ def test_iter_llm_events_ereignisfolge_bis_zum_werkzeug_aufruf(monkeypatch):
         ("content", "Hallo"),
         ("content", " Welt"),
         ("finish", "stop"),
-        ("usage", {"prompt_tokens": 3, "completion_tokens": 5}),
+        ("usage", {"prompt_tokens": 3, "completion_tokens": 5, "modell": "p1@m1"}),
         ("tool_calls", TOOL_CALL),
     ]
 
