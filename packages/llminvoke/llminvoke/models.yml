@@ -422,6 +422,9 @@ packages:
       # (5+ calls = the dominant cost). Thinking still ON for the final verdict:
       # stepSynthesizeCriterion (conclude) + stepAssess (legacy batch) below.
       stepOrchestrateDoc: {stil: praezise, thinking: off}
+      stepPruefschleifeZusammenfuehren: {stil: praezise, thinking: low}
+      # Dasselbe Urteil noch einmal, nur wenn es der Prüfschleife widerspricht (2026-12-29): an Grenzfällen 19 von 20 statt 4 von 20.
+      stepOrchestrateDocWiderspruch: {stil: praezise, thinking: low}
       # thinking-enabled steps (deep analysis) — judgment steps.
       # Urteilsschritte: stil: praezise (Modellkarte; Qwen mit Denken 0.6 statt 1.0).
       # Remaining variance on ambiguous verdicts is handled by worker-side
