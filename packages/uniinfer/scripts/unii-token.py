@@ -43,6 +43,24 @@ def _providers(values: list[str] | None) -> list[str] | None:
     return normalized
 
 
+def _limits_from_args(args) -> dict[str, int] | None:
+    raw = {
+        "minute": getattr(args, "max_rpm", None),
+        "hour": getattr(args, "max_rph", None),
+        "day": getattr(args, "max_rpd", None),
+    }
+    clean = {k: v for k, v in raw.items() if v is not None}
+    return clean or None
+
+
+def _format_limits(limits: dict[str, int] | None) -> str:
+    if not limits:
+        return "unlimited"
+    suffix = {"minute": "m", "hour": "h", "day": "d"}
+    parts = [f"{limits[w]}/{suffix[w]}" for w in ("minute", "hour", "day") if w in limits]
+    return ",".join(parts) if parts else "unlimited"
+
+
 def _record_line(record, now=None) -> str:
     from datetime import datetime
 
@@ -61,9 +79,10 @@ def _record_line(record, now=None) -> str:
     providers = ",".join(record.providers) if record.providers else "all"
     created = record.created_at[:19].replace("T", " ")
     expires = (record.expires_at or "never")[:19].replace("T", " ")
+    limits = _format_limits(getattr(record, "limits", None))
     return (
         f"{record.name:24} {record.sha256[:12]}… {status:9} "
-        f"created={created} expires={expires} providers={providers}"
+        f"created={created} expires={expires} providers={providers} limits={limits}"
     )
 
 
@@ -89,6 +108,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="restrict to provider/instance alias; repeat or comma-separate",
     )
+    mint.add_argument("--max-rpm", type=int, default=None, help="max requests per UTC minute")
+    mint.add_argument("--max-rph", type=int, default=None, help="max requests per UTC hour")
+    mint.add_argument("--max-rpd", type=int, default=None, help="max requests per UTC day")
+
+    limits_cmd = commands.add_parser("limits", help="set or clear request quotas on an active token")
+    limits_cmd.add_argument("--name")
+    limits_cmd.add_argument("--hash", help="exact sha256(token) hex digest")
+    limits_cmd.add_argument("--max-rpm", type=int, default=None, help="max requests per UTC minute")
+    limits_cmd.add_argument("--max-rph", type=int, default=None, help="max requests per UTC hour")
+    limits_cmd.add_argument("--max-rpd", type=int, default=None, help="max requests per UTC day")
+    limits_cmd.add_argument("--clear", action="store_true", help="remove all request quotas")
 
     commands.add_parser("list", help="list issued tokens without secrets")
 
@@ -113,6 +143,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.name,
                 args.ttl,
                 _providers(args.provider),
+                limits=_limits_from_args(args),
                 allowlist=paths.allowlist,
                 metadata=paths.metadata,
             )
@@ -122,6 +153,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print("Save this token now; it will not be shown again.", file=sys.stderr)
             print(token.strip())
+            return 0
+
+        if args.command == "limits":
+            record = registry.set_token_limits(
+                name=args.name,
+                token_hash=args.hash,
+                limits=_limits_from_args(args),
+                clear=args.clear,
+                allowlist=paths.allowlist,
+                metadata=paths.metadata,
+            )
+            print(_record_line(record), file=sys.stderr)
             return 0
 
         if args.command == "list":

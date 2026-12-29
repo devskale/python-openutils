@@ -232,3 +232,77 @@ def test_cli_mint_prints_token_once(registry_env, capsys, monkeypatch):
 def test_cli_rejects_invalid_ttl(registry_env, capsys):
     assert _cli_main(["mint", "--name", "bad", "--ttl", "soon"]) == 2
     assert "invalid TTL" in capsys.readouterr().err
+
+
+def test_mint_and_cli_limits_roundtrip(registry_env, capsys):
+    _, metadata = registry_env
+    rc = _cli_main(
+        ["mint", "--name", "demo-limited", "--ttl", "never", "--max-rph", "10", "--max-rpd", "50"]
+    )
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "limits=10/h,50/d" in captured.err
+    token = captured.out.strip()
+    doc = json.loads(metadata.read_text())
+    assert doc["tokens"][_hash(token)]["limits"] == {"hour": 10, "day": 50}
+
+    assert _cli_main(["limits", "--name", "demo-limited", "--max-rph", "5", "--max-rpd", "20"]) == 0
+    assert "limits=5/h,20/d" in capsys.readouterr().err
+    assert json.loads(metadata.read_text())["tokens"][_hash(token)]["limits"] == {
+        "hour": 5,
+        "day": 20,
+    }
+
+    assert _cli_main(["limits", "--name", "demo-limited", "--clear"]) == 0
+    assert "limits=unlimited" in capsys.readouterr().err
+    assert "limits" not in json.loads(metadata.read_text())["tokens"][_hash(token)]
+
+
+def test_mint_rejects_invalid_limits(registry_env):
+    with pytest.raises(registry.TokenRegistryError, match="positive integer"):
+        registry.mint_token("zero-lim", "30d", limits={"day": 0})
+    with pytest.raises(registry.TokenRegistryError, match="invalid quota window"):
+        registry.mint_token("bad-win", "30d", limits={"week": 5})
+
+
+def test_auth_enforces_token_quota_with_429_and_retry_after(
+    registry_env, auth_env, tmp_path, monkeypatch
+):
+    from uniinfer.proxy_services import key_usage as ku
+
+    monkeypatch.setattr(ku, "_SNAPSHOT_PATH", str(tmp_path / "key_usage.json"))
+    ku.KeyUsageCollector._instance = None
+    try:
+        collector = ku.get_key_usage()
+        demo_token, _ = registry.mint_token(
+            "kontext-demo", "never", providers=["hab"], limits={"hour": 2, "day": 5}
+        )
+        unconstrained, _ = registry.mint_token("prod", "never")
+        clear_token_caches()
+
+        # Under quota: allowed
+        assert verify_provider_access(demo_token, "hab") == "upstream-key"
+        collector.note(demo_token, "hab@qwen4-35b", "upstream-key")
+        assert verify_provider_access(demo_token, "hab") == "upstream-key"
+        collector.note(demo_token, "hab@qwen4-35b", "upstream-key")
+
+        # At hour quota (2/2): rejected with HTTP 429 + Retry-After
+        with pytest.raises(HTTPException) as exc:
+            verify_provider_access(demo_token, "hab")
+        assert exc.value.status_code == 429
+        assert "2/2 requests per hour" in exc.value.detail
+        assert int(exc.value.headers["Retry-After"]) >= 1
+
+        # Unconstrained token is completely unaffected
+        assert verify_provider_access(unconstrained, "hab") == "upstream-key"
+
+        # Next UTC hour resets the hour bucket, while day quota still tracks cumulative usage
+        future_ts = int(time.time()) + 3700
+        registry.check_token_quota(
+            _hash(demo_token),
+            json.loads(registry_env[1].read_text()),
+            usage_collector=collector,
+            now=future_ts,
+        )
+    finally:
+        ku.KeyUsageCollector._instance = None

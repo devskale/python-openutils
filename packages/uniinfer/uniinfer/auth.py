@@ -11,8 +11,10 @@ from .config.instances import instance_requires_api_key
 from .errors import AuthenticationError
 from .provider_access import get_provider_api_key
 from .proxy_services.token_registry import (
+    TokenQuotaError,
     TokenRegistryError,
     check_token_constraints,
+    check_token_quota,
     load_metadata_for_auth,
     metadata_path_for,
 )
@@ -206,10 +208,12 @@ def verify_provider_access(token: str, provider_name: str, own_key: str | None =
                 raise AuthenticationError(
                     "Unknown or revoked token. Request a current token from the operator."
                 )
+            meta = _token_metadata()
             try:
-                check_token_constraints(token_hash, provider_name, _token_metadata())
+                check_token_constraints(token_hash, provider_name, meta)
             except TokenRegistryError as e:
                 raise AuthenticationError(str(e)) from e
+            check_token_quota(token_hash, meta)
         if token and "@" not in token and instance_requires_api_key(provider_name):
             logger.warning(
                 "Rejected bare (non-combo) bearer token for '%s'", provider_name
@@ -230,6 +234,20 @@ def verify_provider_access(token: str, provider_name: str, own_key: str | None =
                 f"No API key found for provider '{provider_name}'"
             )
         return api_key
+    except TokenQuotaError as e:
+        logger.warning(
+            "Token quota exceeded for %s (%s: %d/%d, retry_after=%ds)",
+            provider_name,
+            e.window,
+            e.used,
+            e.limit,
+            e.retry_after,
+        )
+        raise HTTPException(
+            status_code=429,
+            detail=str(e),
+            headers={"Retry-After": str(e.retry_after)},
+        ) from e
     except (ValueError, AuthenticationError) as e:
         logger.error(f"Authentication failed for {provider_name}: {e}")
         raise HTTPException(status_code=401, detail=str(e))

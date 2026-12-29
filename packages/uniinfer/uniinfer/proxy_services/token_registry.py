@@ -20,12 +20,27 @@ from typing import Any
 
 DEFAULT_ALLOWLIST = Path.home() / ".config" / "uniinfer" / "auth_tokens.allow"
 DEFAULT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+QUOTA_WINDOWS = ("minute", "hour", "day")
 _TTL_PATTERN = re.compile(r"^(\d+)([smhdw])$")
 _TTL_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 class TokenRegistryError(RuntimeError):
     """Raised for invalid or conflicting token-registry operations."""
+
+
+class TokenQuotaError(TokenRegistryError):
+    """Raised when an issued token exceeds its configured request quota."""
+
+    def __init__(self, window: str, used: int, limit: int, retry_after: int) -> None:
+        self.window = window
+        self.used = used
+        self.limit = limit
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(
+            f"Token quota exceeded ({used}/{limit} requests per {window}); "
+            f"retry in {self.retry_after}s."
+        )
 
 
 @dataclass(frozen=True)
@@ -46,6 +61,7 @@ class TokenRecord:
     expires_at: str | None
     providers: list[str] | None
     allowlisted: bool = True
+    limits: dict[str, int] | None = None
 
 
 def metadata_path_for(allowlist: Path) -> Path:
@@ -165,11 +181,31 @@ def _normalize_providers(providers: list[str] | None) -> list[str] | None:
     return normalized
 
 
+def _normalize_limits(limits: dict[str, Any] | None) -> dict[str, int] | None:
+    if not limits:
+        return None
+    if not isinstance(limits, dict):
+        raise TokenRegistryError("token limits must be a mapping of window -> positive int")
+    out: dict[str, int] = {}
+    for key, value in limits.items():
+        if key not in QUOTA_WINDOWS:
+            raise TokenRegistryError(
+                f"invalid quota window '{key}'; expected one of {', '.join(QUOTA_WINDOWS)}"
+            )
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise TokenRegistryError(f"quota limit for '{key}' must be a positive integer")
+        out[key] = value
+    return out or None
+
+
 def mint_token(
     name: str,
     ttl: str = "30d",
     providers: list[str] | None = None,
     *,
+    limits: dict[str, int] | None = None,
     allowlist: str | Path | None = None,
     metadata: str | Path | None = None,
     now: datetime | None = None,
@@ -190,6 +226,7 @@ def mint_token(
         raise TokenRegistryError(f"active token name already exists: {name}")
 
     providers_normalized = _normalize_providers(providers)
+    limits_normalized = _normalize_limits(limits)
     delta = parse_ttl(ttl)
     issued_at = now or _utc_now()
     expires_at = None if delta is None else _isoformat(issued_at + delta)
@@ -201,12 +238,14 @@ def mint_token(
         if token_hash not in records and token_hash not in existing_hashes:
             break
 
-    record = {
+    record: dict[str, Any] = {
         "name": name,
         "created_at": _isoformat(issued_at),
         "expires_at": expires_at,
         "providers": providers_normalized,
     }
+    if limits_normalized:
+        record["limits"] = limits_normalized
     records[token_hash] = record
     _save_metadata(paths.metadata, document)
 
@@ -223,8 +262,56 @@ def mint_token(
         created_at=record["created_at"],
         expires_at=expires_at,
         providers=providers_normalized,
+        limits=limits_normalized,
     )
     return token, details
+
+
+def set_token_limits(
+    *,
+    name: str | None = None,
+    token_hash: str | None = None,
+    limits: dict[str, int] | None = None,
+    clear: bool = False,
+    allowlist: str | Path | None = None,
+    metadata: str | Path | None = None,
+) -> TokenRecord:
+    """Set, update, or clear request quota limits on an existing active token."""
+    if not name and not token_hash:
+        raise TokenRegistryError("limits requires --name or --hash")
+    limits_normalized = None if clear else _normalize_limits(limits)
+    if not clear and not limits_normalized:
+        raise TokenRegistryError("specify at least one limit (--max-rpm/--max-rph/--max-rpd) or --clear")
+    paths = resolve_paths(allowlist, metadata)
+    document = _load_metadata(paths.metadata)
+    records = _records(document)
+    allowlisted = read_allowlist(paths.allowlist)
+    normalized_hash = token_hash.lower() if token_hash else None
+    matches = [
+        (key, value)
+        for key, value in records.items()
+        if (name is None or value.get("name") == name)
+        and (normalized_hash is None or key == normalized_hash)
+    ]
+    if not matches:
+        raise TokenRegistryError("no matching active token")
+    if len(matches) > 1:
+        raise TokenRegistryError("multiple tokens matched; pass --hash")
+    key, value = matches[0]
+    if clear:
+        value.pop("limits", None)
+    else:
+        value["limits"] = limits_normalized
+    _save_metadata(paths.metadata, document)
+    return TokenRecord(
+        sha256=key,
+        name=str(value.get("name", "")),
+        created_at=str(value.get("created_at", "")),
+        expires_at=value.get("expires_at"),
+        providers=value.get("providers"),
+        allowlisted=key in allowlisted,
+        limits=value.get("limits"),
+    )
 
 
 def list_tokens(
@@ -246,6 +333,7 @@ def list_tokens(
                 expires_at=record.get("expires_at"),
                 providers=record.get("providers"),
                 allowlisted=token_hash in allowlisted,
+                limits=record.get("limits"),
             )
         )
     return records
@@ -379,6 +467,44 @@ def check_token_constraints(
             raise TokenRegistryError(
                 "Token is not authorized for this provider. Request a scoped token."
             )
+
+
+def check_token_quota(
+    token_hash: str,
+    metadata: dict[str, Any],
+    *,
+    usage_collector: Any = None,
+    now: float | None = None,
+) -> None:
+    """Enforce optional per-token request limits (minute/hour/day UTC windows).
+
+    Tokens without a ``limits`` dict pass with zero overhead. When a limit is
+    reached, raises ``TokenQuotaError`` with ``retry_after`` pointing to the
+    UTC boundary of the exceeded window.
+    """
+    record = metadata.get("tokens", {}).get(token_hash)
+    if not isinstance(record, dict):
+        return
+    raw_limits = record.get("limits")
+    if not isinstance(raw_limits, dict) or not raw_limits:
+        return
+    from uniinfer.proxy_services.key_usage import (
+        bucket_end,
+        bucket_start,
+        get_key_usage,
+    )
+
+    ts = int(now if now is not None else _utc_now().timestamp())
+    collector = usage_collector or get_key_usage()
+    windows = collector.usage_view(token_hash, now=ts)["windows"]
+    for window in QUOTA_WINDOWS:
+        limit = raw_limits.get(window)
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            continue
+        used = int(windows.get(window, {}).get("used", 0))
+        if used >= limit:
+            retry_after = max(1, bucket_end(window, bucket_start(window, ts)) - ts)
+            raise TokenQuotaError(window, used, limit, retry_after)
 
 
 def load_metadata_for_auth(path: Path) -> dict[str, Any]:
