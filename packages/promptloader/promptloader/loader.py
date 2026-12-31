@@ -314,7 +314,14 @@ def _split_fences(text: str) -> list[tuple[str, bool]]:
     return out
 
 
-def resolve_includes(text: str, base_dir: Path, _stack: tuple = ()) -> str:
+def _gilt_fuer(kopf: str, fuer: str) -> bool:
+    """Gilt ein Regelblock für die Prüfanweisung ``fuer``? Nennt sein Kopf ``nur_fuer``, nur für die dort genannten; ohne Angabe oder ohne
+    ``fuer`` immer: Weglassen darf nur, wer weiß, was geprüft wird."""
+    nur = (yaml.safe_load(kopf) or {}).get("nur_fuer") if fuer and "nur_fuer" in kopf else None
+    return not nur or fuer in nur
+
+
+def resolve_includes(text: str, base_dir: Path, _stack: tuple = (), *, fuer: str = "") -> str:
     """Löse ``{{> pfad.md}}``-Zeilen relativ zu ``base_dir`` auf (rekursiv).
 
     Fail loud: fehlendes Partial → FileNotFoundError mit includierender Datei;
@@ -334,7 +341,7 @@ def resolve_includes(text: str, base_dir: Path, _stack: tuple = ()) -> str:
     """
     base = Path(base_dir)
 
-    def _resolve(rel: str) -> str:
+    def _resolve(rel: str) -> str | None:
         p = base / rel
         if not p.is_file():
             raise FileNotFoundError(
@@ -347,28 +354,33 @@ def resolve_includes(text: str, base_dir: Path, _stack: tuple = ()) -> str:
         if len(_stack) >= _MAX_INCLUDE_DEPTH:
             raise ValueError(f"include-Tiefe > {_MAX_INCLUDE_DEPTH} bei {rel}")
         part = p.read_text(encoding="utf-8")
-        _front, body = _split_frontmatter(part)  # Partial-Frontmatter (Version) bleibt draußen
-        return resolve_includes(body, base, _stack + (key,)).rstrip("\n")
+        kopf, body = _split_frontmatter(part)  # Partial-Frontmatter (Version) bleibt draußen
+        return resolve_includes(body, base, _stack + (key,), fuer=fuer).rstrip("\n") if _gilt_fuer(kopf, fuer) else None
 
     lines: list[str] = []
     for line, resolvable in _split_fences(text):
         rel = _include_path_of(line) if resolvable else None
-        lines.append(_resolve(rel) + "\n" if rel is not None else line)
+        if rel is None:
+            lines.append(line)
+        elif (block := _resolve(rel)) is not None:
+            lines.append(block + "\n")
     return "".join(lines)
 
 
 # ── public API ───────────────────────────────────────────────────────────
-def load_prompt(name: str, *, package: str | None = None) -> str:
+def load_prompt(name: str, *, package: str | None = None, fuer: str = "") -> str:
     """Load a workflow prompt by basename (or literal path). First matching tier wins.
 
     Within a package tree the basename is resolved recursively (prompts may live in
     functional subdirs); ``README.md``/``_*``/``docs`` are excluded.
+
+    ``fuer`` names the Prüfanweisung in use: included blocks whose frontmatter lists ``nur_fuer`` without it are left out.
     """
     # tier 1 — literal path
     p = Path(name).expanduser()
     if p.is_file():
         raw = p.read_text(encoding="utf-8")
-        return resolve_includes(raw, p.parent) if "{{>" in raw else raw
+        return resolve_includes(raw, p.parent, fuer=fuer) if "{{>" in raw else raw
 
     # "package/name" shorthand
     if "/" in name and package is None:
@@ -404,7 +416,7 @@ def load_prompt(name: str, *, package: str | None = None) -> str:
             raw = path.read_text(encoding="utf-8")
             # Includes relativ zum Paket-Root des jeweiligen Tiers
             base = path.parent if path.parent.name == pkg_dir.name and path.parent != pkg_dir else pkg_dir
-            return resolve_includes(raw, base) if "{{>" in raw else raw
+            return resolve_includes(raw, base, fuer=fuer) if "{{>" in raw else raw
 
     raise FileNotFoundError(
         f"workflow prompt {stem!r} (package={package or '?'}) not found. Searched:\n  "

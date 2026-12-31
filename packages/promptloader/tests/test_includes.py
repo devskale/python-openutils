@@ -89,3 +89,13 @@ def test_zwei_tildes_sind_keine_fence():
 
     assert _is_fence("~~~\n") and _is_fence("  ~~~ rubrik\n")
     assert not _is_fence("~~durchgestrichen~~\n")
+
+
+@pytest.mark.parametrize("fuer, dabei", [("", True), ("a", True), ("b", True), ("c", False)])
+def test_block_nur_fuer_genannte_anweisungen(tmp_path, fuer, dabei):
+    """Ein Block, der laut Kopf nur für andere Prüfanweisungen gilt, bleibt weg, auch über einen zweiten Block hinweg; ohne Angabe bleibt alles."""
+    (tmp_path / "_regeln").mkdir()
+    (tmp_path / "_regeln" / "eng.md").write_text("---\nnur_fuer: [a, b]\n---\nENG", encoding="utf-8")
+    (tmp_path / "_regeln" / "weit.md").write_text("---\nversion: '1'\n---\nWEIT\n{{> _regeln/eng.md}}", encoding="utf-8")
+    out = resolve_includes("vor\n{{> _regeln/weit.md}}\n{{> _regeln/eng.md}}\nnach\n", tmp_path, fuer=fuer)
+    assert out.count("WEIT") == 1 and out.count("ENG") == (2 if dabei else 0) and out.startswith("vor\n") and out.endswith("nach\n")
