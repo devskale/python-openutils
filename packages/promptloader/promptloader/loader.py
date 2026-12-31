@@ -412,17 +412,32 @@ def load_prompt(name: str, *, package: str | None = None) -> str:
     )
 
 
-def load_question(name: str, *, package: str | None = None) -> tuple[str, dict[str, str]]:
-    """Frage an ein Entscheidungsmodell: ``(Text, {Antwort: was sie heißt})``.
+def _fill(text: str, werte: dict[str, object]) -> str:
+    """``{{name}}`` durch ``werte[name]``; zerlegt statt ersetzt, damit Klammern in einem Wert stehen bleiben."""
+    if not werte:
+        return text
+    kopf, *teile = text.split("{{")
+    paare = [t.split("}}", 1) for t in teile]
+    return kopf + "".join(f"{werte[name.strip()]}{rest}" for name, rest in paare)
 
-    Die Antworten stehen als ``antworten`` im Kopf der Datei, der Text ist der Rest. So liegen Frage und Antworten
-    im Prompt-Repo und nicht im Code oder in der Konfiguration eines Pakets. Ohne ``antworten`` ein ``ValueError``.
+
+def load_text(name: str, *, package: str | None = None, **werte: object) -> str:
+    """Text eines Prompts ohne Kopf; mit ``werte`` werden seine Platzhalter ``{{name}}`` gefüllt (fehlt einer: ``KeyError``)."""
+    return _fill(_split_frontmatter(load_prompt(name, package=package))[1].strip(), werte)
+
+
+def load_question(name: str, *, package: str | None = None, **werte: object) -> dict:
+    """Frage an ein Entscheidungsmodell, fertig für ``decide``: ``{"type", "instructions", "criteria"}``.
+
+    Die Antworten stehen als ``antworten`` ({Antwort: was sie heißt}) im Kopf der Datei, der Text ist der Rest. So liegen
+    Frage und Antworten im Prompt-Repo und nicht im Code oder in der Konfiguration eines Pakets. ``werte`` füllt
+    Platzhalter wie bei :func:`load_text`. Ohne ``antworten`` ein ``ValueError``.
     """
     kopf, text = _split_frontmatter(load_prompt(name, package=package))
     antworten = (yaml.safe_load(kopf) or {}).get("antworten")
     if not isinstance(antworten, dict) or not antworten:
         raise ValueError(f"Frage '{name}' nennt im Kopf keine Antworten")
-    return text.strip(), {str(k): str(v) for k, v in antworten.items()}
+    return {"type": "choice", "instructions": _fill(text.strip(), werte), "criteria": {str(k): str(v) for k, v in antworten.items()}}
 
 
 def get_prompt_set_info() -> dict:

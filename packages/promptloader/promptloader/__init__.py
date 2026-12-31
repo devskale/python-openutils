@@ -9,12 +9,14 @@ from .loader import (
     get_prompts_root,
     load_prompt,
     load_question,
+    load_text,
     split_frontmatter,
 )
 
 __all__ = [
     "load_prompt",
     "load_question",
+    "load_text",
     "get_prompt_set_info",
     "get_prompts_root",
     "split_frontmatter",  # R7 (robotni-Review): öffentliche Fläche statt _-Importe

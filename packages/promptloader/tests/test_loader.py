@@ -235,7 +235,19 @@ def test_frage_mit_antworten(tmp_path):
 
     f = tmp_path / "frage.md"
     f.write_text("---\nversion: '1.0'\nantworten:\n  ja: stimmt\n  nein: stimmt nicht\n---\n\nStimmt es?\n", encoding="utf-8")
-    assert load_question(str(f)) == ("Stimmt es?", {"ja": "stimmt", "nein": "stimmt nicht"})
+    assert load_question(str(f)) == {"type": "choice", "instructions": "Stimmt es?", "criteria": {"ja": "stimmt", "nein": "stimmt nicht"}}
     f.write_text("---\nversion: '1.0'\n---\nStimmt es?\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Antworten"):
         load_question(str(f))
+
+
+def test_load_text_fuellt_platzhalter_und_laesst_klammern_in_werten_stehen(tmp_path):
+    from promptloader import load_question, load_text
+
+    f = tmp_path / "auftrag.md"
+    f.write_text("---\nversion: '1.0'\nantworten:\n  ja: stimmt\n---\n\nA {{eins}} B {{ zwei }} C\n", encoding="utf-8")
+    assert load_text(str(f), eins="{{zwei}} }}", zwei=2) == "A {{zwei}} }} B 2 C"
+    assert load_text(str(f)) == "A {{eins}} B {{ zwei }} C"
+    assert load_question(str(f), eins="x", zwei="y")["instructions"] == "A x B y C"
+    with pytest.raises(KeyError):
+        load_text(str(f), eins="x")
