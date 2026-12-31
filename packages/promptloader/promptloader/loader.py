@@ -412,6 +412,19 @@ def load_prompt(name: str, *, package: str | None = None) -> str:
     )
 
 
+def load_question(name: str, *, package: str | None = None) -> tuple[str, dict[str, str]]:
+    """Frage an ein Entscheidungsmodell: ``(Text, {Antwort: was sie heißt})``.
+
+    Die Antworten stehen als ``antworten`` im Kopf der Datei, der Text ist der Rest. So liegen Frage und Antworten
+    im Prompt-Repo und nicht im Code oder in der Konfiguration eines Pakets. Ohne ``antworten`` ein ``ValueError``.
+    """
+    kopf, text = _split_frontmatter(load_prompt(name, package=package))
+    antworten = (yaml.safe_load(kopf) or {}).get("antworten")
+    if not isinstance(antworten, dict) or not antworten:
+        raise ValueError(f"Frage '{name}' nennt im Kopf keine Antworten")
+    return text.strip(), {str(k): str(v) for k, v in antworten.items()}
+
+
 def get_prompt_set_info() -> dict:
     """Snapshot of the live prompt set: source, version, commit, per-prompt table."""
     env = _env_path("KONTEXT_PROMPTS_DIR")

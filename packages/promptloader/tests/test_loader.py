@@ -227,3 +227,15 @@ def test_modified_symmetrisch_bei_includes(tmp_path, monkeypatch):
         assert entry["modified"] is False, (
             "sauberer Checkout mit Includes darf nicht als geändert gelten"
         )
+
+
+def test_frage_mit_antworten(tmp_path):
+    """Frage und Antworten kommen aus einer Datei; ohne Antworten ist es keine Frage."""
+    from promptloader import load_question
+
+    f = tmp_path / "frage.md"
+    f.write_text("---\nversion: '1.0'\nantworten:\n  ja: stimmt\n  nein: stimmt nicht\n---\n\nStimmt es?\n", encoding="utf-8")
+    assert load_question(str(f)) == ("Stimmt es?", {"ja": "stimmt", "nein": "stimmt nicht"})
+    f.write_text("---\nversion: '1.0'\n---\nStimmt es?\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Antworten"):
+        load_question(str(f))
